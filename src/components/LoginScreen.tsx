@@ -102,12 +102,8 @@ export function LoginScreen({ devDemoEnabled, authError }: LoginScreenProps) {
           42 ABU DHABI · CAMPUS TRACKER
         </p>
         <h1 className="text-3xl font-medium tracking-tight text-[#18181B]">
-          42 Aura
+          42Timer
         </h1>
-        <p className="mx-auto mt-3 max-w-[320px] text-sm leading-relaxed text-[#6E6A63]">
-          Serene campus logtime, multi-midnight stay tracking, and 100-hour
-          monthly visa quota pacing.
-        </p>
 
         {resolvedError && (
           <div className="mt-5 rounded-2xl border border-[#FF6B2C]/30 bg-[#FF6B2C]/10 px-4 py-3 text-left text-xs text-[#18181B]">
@@ -138,10 +134,6 @@ export function LoginScreen({ devDemoEnabled, authError }: LoginScreenProps) {
             </button>
           )}
         </div>
-
-        <p className="micro-label mt-7 text-[10px] text-[#6E6A63]/80">
-          PRIVATE POSTGRES · IPHONE SHORTCUTS READY
-        </p>
       </div>
     </div>
   );

@@ -111,7 +111,7 @@ export function ReceptionSyncModal({
         </div>
 
         <p className="mt-3 text-xs leading-relaxed text-[#6E6A63]">
-          Enter the official logtime reported by reception. 42 Aura stores the
+          Enter the official logtime reported by reception. 42Timer stores the
           exact delta against your tracked sessions ({formatHoursMinutes(trackedSeconds)}).
         </p>
 

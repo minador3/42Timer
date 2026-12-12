@@ -18,14 +18,14 @@ const spaceMono = Space_Mono({
 });
 
 export const metadata: Metadata = {
-  title: '42 Aura — Campus Logtime & Visa Quota',
+  title: '42Timer — Campus Logtime & Visa Quota',
   description:
     'Serene campus logtime and 100-hour monthly visa quota tracker for 42 coding school students.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: '42 Aura',
+    title: '42Timer',
   },
   icons: {
     icon: '/icons/icon.svg',

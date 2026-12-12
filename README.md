@@ -1,6 +1,6 @@
-# 42 Aura
+# 42Timer
 
-**42 Aura** is a personal and friend-shareable campus logtime and 100-hour monthly visa quota tracker built for **42 coding school** students (pre-seeded for **42 Abu Dhabi**). Engineered with Next.js 14 (App Router), PostgreSQL, 42 Intra OAuth 2.0, and iPhone Shortcuts webhook automation.
+**42Timer** is a personal and friend-shareable campus logtime and 100-hour monthly visa quota tracker built for **42 coding school** students (pre-seeded for **42 Abu Dhabi**). Engineered with Next.js 14 (App Router), PostgreSQL, 42 Intra OAuth 2.0, and iPhone Shortcuts webhook automation.
 
 ---
 
@@ -42,10 +42,10 @@
    | Variable | Description |
    | --- | --- |
    | `DATABASE_URL` | Reference `${{Postgres.DATABASE_URL}}` (supports Railway's `.railway.internal` private network URL and external SSL automatically) |
-   | `NEXT_PUBLIC_APP_URL` | Your public Railway domain, e.g. `https://42-aura.up.railway.app` |
+   | `NEXT_PUBLIC_APP_URL` | Your public Railway domain, e.g. `https://42timer.up.railway.app` |
    | `FORTYTWO_CLIENT_ID` | UID from your 42 Intra OAuth app |
    | `FORTYTWO_CLIENT_SECRET` | Secret from your 42 Intra OAuth app |
-   | `FORTYTWO_REDIRECT_URI` | `https://42-aura.up.railway.app/api/auth/42/callback` |
+   | `FORTYTWO_REDIRECT_URI` | `https://42timer.up.railway.app/api/auth/42/callback` |
    | `SESSION_SECRET` | Strong random 32+ char secret (`openssl rand -hex 32`) |
    | `DEV_DEMO_LOGIN` | Set to `false` in production (or `true` only for testing) |
 
@@ -67,7 +67,7 @@
 
 ## Automating with iPhone Shortcuts (Wi-Fi & Geofence)
 
-1. Open **42 Aura** on your iPhone (optionally tap **Share → Add to Home Screen** to install as a PWA).
+1. Open **42Timer** on your iPhone (optionally tap **Share → Add to Home Screen** to install as a PWA).
 2. Tap the **Settings** icon in the top-right corner and copy:
    - Your **Authorization Header** (`Bearer <your-webhook-token>`)
    - Your personal **Arrive**, **Break**, and **Leave** webhook URLs

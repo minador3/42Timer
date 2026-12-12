@@ -1,6 +1,6 @@
 {
-  "name": "42 Aura — Campus Logtime & Quota",
-  "short_name": "42 Aura",
+  "name": "42Timer — Campus Logtime & Quota",
+  "short_name": "42Timer",
   "description": "Serene campus logtime and 100-hour monthly visa quota tracker for 42 coding school students.",
   "start_url": "/",
   "display": "standalone",

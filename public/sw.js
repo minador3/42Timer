@@ -1,4 +1,4 @@
-const CACHE_NAME = '42-aura-shell-v1';
+const CACHE_NAME = '42timer-shell-v1';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',

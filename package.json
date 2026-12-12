@@ -1,8 +1,8 @@
 {
-  "name": "42-aura",
+  "name": "42timer",
   "version": "1.0.0",
   "private": true,
-  "description": "42 Aura — Personal & friend-shareable campus logtime and 100-hour monthly visa quota tracker for 42 students.",
+  "description": "42Timer — Personal & friend-shareable campus logtime and 100-hour monthly visa quota tracker for 42 students.",
   "engines": {
     "node": ">=18.17.0"
   },
