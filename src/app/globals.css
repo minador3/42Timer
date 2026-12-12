@@ -1,0 +1,95 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-paper: #F5F0E6;
+  --ink-primary: #18181B;
+  --ink-muted: #6E6A63;
+}
+
+html,
+body {
+  background-color: var(--bg-paper);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior-y: contain;
+}
+
+@layer components {
+  .glass-card {
+    background: rgba(255, 255, 255, 0.55);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid rgba(255, 255, 255, 0.72);
+    box-shadow: 0 12px 36px rgba(24, 24, 27, 0.05);
+    border-radius: 28px;
+  }
+
+  .glass-pill {
+    background: rgba(255, 255, 255, 0.62);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.78);
+    box-shadow: 0 4px 14px rgba(24, 24, 27, 0.04);
+  }
+
+  .micro-label {
+    font-family: var(--font-space-mono), monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes auraDriftA {
+  0%, 100% {
+    transform: translate3d(-8%, -6%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(10%, 8%, 0) scale(1.08);
+  }
+}
+
+@keyframes auraDriftB {
+  0%, 100% {
+    transform: translate3d(10%, 6%, 0) scale(1.02);
+  }
+  50% {
+    transform: translate3d(-12%, -8%, 0) scale(0.95);
+  }
+}
+
+@keyframes auraDriftC {
+  0%, 100% {
+    transform: translate3d(0%, 10%, 0) scale(0.96);
+  }
+  50% {
+    transform: translate3d(-6%, -10%, 0) scale(1.06);
+  }
+}
+
+.aura-orb-a {
+  animation: auraDriftA 14s ease-in-out infinite;
+}
+
+.aura-orb-b {
+  animation: auraDriftB 18s ease-in-out infinite;
+}
+
+.aura-orb-c {
+  animation: auraDriftC 22s ease-in-out infinite;
+}
+
+@keyframes shrinkLinear {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}

@@ -1,0 +1,374 @@
+'use client';
+
+import { useState } from 'react';
+import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import type { DaySummary, SlicedInterval } from '@/types';
+import {
+  formatClockTime,
+  formatDaySheetTitle,
+  formatHoursMinutes,
+  localDateTimeToUtcIso,
+  utcIsoToLocalInputs,
+} from '@/lib/utils/time';
+
+interface DayDetailSheetProps {
+  date: string;
+  summary: DaySummary | null;
+  timezone: string;
+  onClose: () => void;
+  onMutate: () => Promise<void>;
+}
+
+function formatTriggerBadge(trigger: string | null): string {
+  if (!trigger) return 'Manual';
+  if (trigger === 'wifi_shortcut') return 'Wi-Fi';
+  if (trigger === 'geofence') return 'Geofence';
+  if (trigger === 'break') return 'Break';
+  return 'Manual';
+}
+
+export function DayDetailSheet({
+  date,
+  summary,
+  timezone,
+  onClose,
+  onMutate,
+}: DayDetailSheetProps) {
+  const [mode, setMode] = useState<'list' | 'add' | 'edit'>('list');
+  const [editingInterval, setEditingInterval] = useState<SlicedInterval | null>(
+    null
+  );
+  const [startDate, setStartDate] = useState(date);
+  const [startTime, setStartTime] = useState('09:00');
+  const [endDate, setEndDate] = useState(date);
+  const [endTime, setEndTime] = useState('17:00');
+  const [isActiveEdit, setIsActiveEdit] = useState(false);
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const intervals = summary?.intervals ?? [];
+  const totalSeconds = summary?.total_seconds ?? 0;
+
+  function openAdd() {
+    setMode('add');
+    setEditingInterval(null);
+    setStartDate(date);
+    setStartTime('10:00');
+    setEndDate(date);
+    setEndTime('16:00');
+    setIsActiveEdit(false);
+    setNote('');
+    setError(null);
+  }
+
+  function openEdit(interval: SlicedInterval) {
+    const startLocal = utcIsoToLocalInputs(interval.original_start, timezone);
+    setStartDate(startLocal.date);
+    setStartTime(startLocal.time);
+    if (interval.original_end) {
+      const endLocal = utcIsoToLocalInputs(interval.original_end, timezone);
+      setEndDate(endLocal.date);
+      setEndTime(endLocal.time);
+      setIsActiveEdit(false);
+    } else {
+      setEndDate(date);
+      setEndTime('');
+      setIsActiveEdit(true);
+    }
+    setNote(interval.note ?? '');
+    setEditingInterval(interval);
+    setMode('edit');
+    setError(null);
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+
+    try {
+      const clockInAt = localDateTimeToUtcIso(startDate, startTime, timezone);
+      const clockOutAt =
+        isActiveEdit || !endTime
+          ? null
+          : localDateTimeToUtcIso(endDate, endTime, timezone);
+
+      if (mode === 'add') {
+        if (!clockOutAt) {
+          throw new Error('Please choose a valid clock-out time.');
+        }
+        const res = await fetch('/api/sessions/manual', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clockInAt,
+            clockOutAt,
+            note: note.trim() || null,
+          }),
+        });
+        const body = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(body.error || 'Failed to add session.');
+      } else if (mode === 'edit' && editingInterval) {
+        const res = await fetch(`/api/sessions/${editingInterval.session_id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clockInAt,
+            clockOutAt: isActiveEdit ? undefined : clockOutAt,
+            note: note.trim() || null,
+          }),
+        });
+        const body = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(body.error || 'Failed to update session.');
+      }
+
+      await onMutate();
+      setMode('list');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save session.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(sessionId: string) {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}`, {
+        method: 'DELETE',
+      });
+      const body = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(body.error || 'Failed to delete session.');
+      await onMutate();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete session.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#18181B]/25 backdrop-blur-[3px]"
+      onClick={onClose}
+    >
+      <div
+        className="glass-card max-h-[85vh] w-full max-w-[460px] overflow-y-auto rounded-b-none rounded-t-[30px] border-b-0 bg-[#F5F0E6]/90 p-6 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[#18181B]/15" />
+
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="micro-label text-[10px] font-bold text-[#6E6A63]">
+              {date} · {formatHoursMinutes(totalSeconds)}
+            </p>
+            <h3 className="mt-0.5 text-xl font-medium text-[#18181B]">
+              {formatDaySheetTitle(date)}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close day detail"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#18181B]/10 bg-white/70 text-[#18181B]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {error && (
+          <div className="mt-4 rounded-2xl border border-[#FF6B2C]/30 bg-[#FF6B2C]/10 px-3.5 py-2.5 text-xs text-[#18181B]">
+            {error}
+          </div>
+        )}
+
+        {mode === 'list' ? (
+          <div className="mt-5 space-y-3">
+            {intervals.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[#18181B]/15 bg-white/40 px-4 py-6 text-center text-xs text-[#6E6A63]">
+                No campus sessions recorded on this day.
+              </div>
+            ) : (
+              intervals.map((item) => {
+                const startClock = formatClockTime(item.slice_start, timezone);
+                const endClock = item.is_active
+                  ? 'Live'
+                  : formatClockTime(item.slice_end, timezone);
+
+                return (
+                  <div
+                    key={`${item.session_id}-${item.slice_start}`}
+                    className="rounded-2xl border border-white/80 bg-white/65 p-3.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="tabular-nums text-sm font-medium text-[#18181B]">
+                          {startClock} → {endClock}
+                          <span className="ml-2 text-xs font-normal text-[#6E6A63]">
+                            ({formatHoursMinutes(item.duration_seconds)})
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <span className="micro-label rounded-full bg-[#18181B]/6 px-2 py-0.5 text-[9px] text-[#18181B]">
+                            {formatTriggerBadge(item.trigger_in)}
+                          </span>
+                          {item.status === 'on_break' && (
+                            <span className="micro-label rounded-full bg-[#FF6B2C]/15 px-2 py-0.5 text-[9px] text-[#FF6B2C]">
+                              Break
+                            </span>
+                          )}
+                          {item.is_edited && (
+                            <span className="micro-label rounded-full bg-[#8E96F0]/18 px-2 py-0.5 text-[9px] text-[#18181B]">
+                              Edited
+                            </span>
+                          )}
+                          {item.is_active && (
+                            <span className="micro-label rounded-full bg-[#34D399]/20 px-2 py-0.5 text-[9px] text-[#18181B]">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        {item.note && (
+                          <p className="mt-1.5 text-xs text-[#6E6A63]">
+                            {item.note}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(item)}
+                          disabled={saving}
+                          aria-label="Edit session"
+                          className="flex h-8 w-8 items-center justify-center rounded-full border border-[#18181B]/10 bg-white/75 text-[#18181B] hover:bg-white"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(item.session_id)}
+                          disabled={saving}
+                          aria-label="Delete session"
+                          className="flex h-8 w-8 items-center justify-center rounded-full border border-[#18181B]/10 bg-white/75 text-[#FF6B2C] hover:bg-white"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+
+            <button
+              type="button"
+              onClick={openAdd}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#18181B] px-4 py-3 text-sm font-medium text-[#F5F0E6] transition hover:bg-[#27272A]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Manual Session</span>
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSave} className="mt-5 space-y-4">
+            <p className="text-xs text-[#6E6A63]">
+              {mode === 'add'
+                ? 'Overlapping completed sessions merge automatically.'
+                : 'Editing updates the underlying session interval (in campus timezone).'}
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="micro-label mb-1 block text-[9px] text-[#6E6A63]">
+                  START DATE
+                </label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  required
+                  className="w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
+                />
+              </div>
+              <div>
+                <label className="micro-label mb-1 block text-[9px] text-[#6E6A63]">
+                  START TIME
+                </label>
+                <input
+                  type="time"
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                  required
+                  className="w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
+                />
+              </div>
+            </div>
+
+            {!isActiveEdit && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="micro-label mb-1 block text-[9px] text-[#6E6A63]">
+                    END DATE
+                  </label>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    required
+                    className="w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
+                  />
+                </div>
+                <div>
+                  <label className="micro-label mb-1 block text-[9px] text-[#6E6A63]">
+                    END TIME
+                  </label>
+                  <input
+                    type="time"
+                    value={endTime}
+                    onChange={(e) => setEndTime(e.target.value)}
+                    required
+                    className="w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="micro-label mb-1 block text-[9px] text-[#6E6A63]">
+                NOTE (OPTIONAL)
+              </label>
+              <input
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="e.g. Exam03, peer eval, forgot badge"
+                className="w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
+              />
+            </div>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setMode('list')}
+                className="flex-1 rounded-2xl border border-[#18181B]/12 bg-white/65 px-4 py-3 text-xs font-medium text-[#18181B]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="flex-1 rounded-2xl bg-[#18181B] px-4 py-3 text-xs font-medium text-[#F5F0E6] disabled:opacity-60"
+              >
+                {saving ? 'Saving...' : 'Save Session'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
