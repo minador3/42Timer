@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, X } from 'lucide-react';
 import type { DashboardData, PacingMode } from '@/types';
 import { playAuraChime } from '@/lib/utils/audio';
 import { shiftYearMonth } from '@/lib/utils/time';
@@ -9,9 +8,7 @@ import { AuraCalendar } from './AuraCalendar';
 import { DayDetailSheet } from './DayDetailSheet';
 import { HeroAuraCard } from './HeroAuraCard';
 import { QuotaCard } from './QuotaCard';
-import { ReceptionSyncModal } from './ReceptionSyncModal';
 import { SettingsDrawer } from './SettingsDrawer';
-import { SimulatorModal } from './SimulatorModal';
 import { TopHeader } from './TopHeader';
 import { UndoToast } from './UndoToast';
 
@@ -27,15 +24,11 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
   );
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const [showReceptionSync, setShowReceptionSync] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [showSimulator, setShowSimulator] = useState(false);
   const [showUndoToast, setShowUndoToast] = useState(false);
   const [undoBusy, setUndoBusy] = useState(false);
-  const [banner, setBanner] = useState<string | null>(null);
 
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quotaCelebratedRef = useRef<boolean>(false);
 
   // Sync live clock tick every 1 second
@@ -96,14 +89,6 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
       quotaCelebratedRef.current = false;
     }
   }, [quotaReached]);
-
-  function showNotificationBanner(message: string) {
-    setBanner(message);
-    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
-    bannerTimerRef.current = setTimeout(() => {
-      setBanner(null);
-    }, 5500);
-  }
 
   function triggerUndoWindow() {
     setShowUndoToast(true);
@@ -207,33 +192,10 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
 
   return (
     <div className="relative">
-      {/* Realistic iPhone Shortcuts / Geofence Confirmation Banner */}
-      {banner && (
-        <div className="fixed left-1/2 top-4 z-50 w-[calc(100%-2rem)] max-w-[428px] -translate-x-1/2">
-          <div className="glass-card flex items-center justify-between gap-3 border border-white/85 bg-white/85 px-4 py-3 shadow-lg">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#34D399]/20 text-[#18181B]">
-                <Bell className="h-3.5 w-3.5" />
-              </div>
-              <p className="text-xs font-medium text-[#18181B]">{banner}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setBanner(null)}
-              aria-label="Close banner"
-              className="text-[#6E6A63] hover:text-[#18181B]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
       <TopHeader
         user={data.user}
         campus={data.campus}
         onOpenSettings={() => setShowSettings(true)}
-        onOpenSimulator={() => setShowSimulator(true)}
         onLogout={handleLogout}
       />
 
@@ -260,7 +222,6 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
         viewedMonth={viewedMonth}
         todayDate={data.todayDate}
         onTogglePacingMode={handleTogglePacingMode}
-        onOpenReceptionSync={() => setShowReceptionSync(true)}
       />
 
       <AuraCalendar
@@ -284,35 +245,11 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
         />
       )}
 
-      {showReceptionSync && (
-        <ReceptionSyncModal
-          month={viewedMonth}
-          trackedSeconds={data.trackedSeconds}
-          existingAdjustment={data.adjustment}
-          onClose={() => setShowReceptionSync(false)}
-          onSaved={() => refreshDashboard(viewedMonth)}
-        />
-      )}
-
       {showSettings && (
         <SettingsDrawer
-          campus={data.campus}
           settings={data.settings}
           onClose={() => setShowSettings(false)}
           onSaved={() => refreshDashboard(viewedMonth)}
-        />
-      )}
-
-      {showSimulator && (
-        <SimulatorModal
-          campus={data.campus}
-          settings={data.settings}
-          onClose={() => setShowSimulator(false)}
-          onSimulated={async (bannerText, chimeKind) => {
-            playAuraChime(chimeKind, data.settings.sound_enabled);
-            showNotificationBanner(bannerText);
-            await refreshDashboard(viewedMonth);
-          }}
         />
       )}
 

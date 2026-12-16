@@ -1,6 +1,5 @@
 'use client';
 
-import { RefreshCw } from 'lucide-react';
 import type { MonthlyAdjustment, PacingMode, UserSettings } from '@/types';
 import {
   calculateRemainingPacingDays,
@@ -15,7 +14,6 @@ interface QuotaCardProps {
   viewedMonth: string;
   todayDate: string;
   onTogglePacingMode: (mode: PacingMode) => void;
-  onOpenReceptionSync: () => void;
 }
 
 // 5-stop warm aura gradient across the 50 tick bars:
@@ -48,7 +46,6 @@ export function QuotaCard({
   viewedMonth,
   todayDate,
   onTogglePacingMode,
-  onOpenReceptionSync,
 }: QuotaCardProps) {
   const targetHours = settings.use_safe_buffer
     ? settings.safe_buffer_hours
@@ -145,7 +142,7 @@ export function QuotaCard({
         })}
       </div>
 
-      {/* Pacing & Sync Footer */}
+      {/* Pacing Footer */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
         <div className="flex items-center gap-2">
           <div>
@@ -186,17 +183,6 @@ export function QuotaCard({
             All 7d
           </button>
         </div>
-      </div>
-
-      <div className="mt-4 border-t border-[#18181B]/8 pt-3.5">
-        <button
-          type="button"
-          onClick={onOpenReceptionSync}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#18181B]/10 bg-white/55 px-4 py-2.5 text-xs font-medium text-[#18181B] transition hover:bg-white/85"
-        >
-          <RefreshCw className="h-3.5 w-3.5 text-[#6E6A63]" />
-          <span>Sync Reception Total</span>
-        </button>
       </div>
     </section>
   );

@@ -69,10 +69,7 @@ export function AuraCalendar({
       {/* Month Switcher */}
       <div className="mb-4 flex items-center justify-between gap-2">
         <div>
-          <p className="micro-label text-[10px] font-bold text-[#6E6A63]">
-            CAMPUS AURA LOG
-          </p>
-          <h2 className="mt-0.5 text-lg font-medium tracking-tight text-[#18181B]">
+          <h2 className="text-lg font-medium tracking-tight text-[#18181B]">
             {formatMonthLabel(month)}
           </h2>
         </div>

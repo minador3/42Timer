@@ -9,7 +9,6 @@ import {
   Navigation,
   SlidersHorizontal,
   Sun,
-  Wifi,
 } from 'lucide-react';
 import type { Campus, User } from '@/types';
 import { formatHeaderDate } from '@/lib/utils/time';
@@ -18,7 +17,6 @@ interface TopHeaderProps {
   user: User;
   campus: Campus;
   onOpenSettings: () => void;
-  onOpenSimulator: () => void;
   onLogout: () => void;
 }
 
@@ -39,7 +37,6 @@ export function TopHeader({
   user,
   campus,
   onOpenSettings,
-  onOpenSimulator,
   onLogout,
 }: TopHeaderProps) {
   const [weather, setWeather] = useState<WeatherState | null>(null);
@@ -152,17 +149,8 @@ export function TopHeader({
       <div className="flex items-center gap-2">
         <button
           type="button"
-          onClick={onOpenSimulator}
-          title="Wi-Fi & Geofence Simulator"
-          aria-label="Open Wi-Fi and Geofence Simulator"
-          className="glass-pill flex h-10 w-10 items-center justify-center rounded-full text-[#18181B] transition hover:bg-white/85 active:scale-95"
-        >
-          <Wifi className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
           onClick={onOpenSettings}
-          title="Settings & iPhone Shortcuts"
+          title="Settings"
           aria-label="Open Settings"
           className="glass-pill flex h-10 w-10 items-center justify-center rounded-full text-[#18181B] transition hover:bg-white/85 active:scale-95"
         >
