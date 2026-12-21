@@ -30,13 +30,13 @@ export function formatClockTime(iso: string, timeZone: string): string {
   }).format(new Date(iso));
 }
 
-export function formatHeaderDate(timeZone: string): string {
+export function formatHeaderDate(timeZone: string, nowMs: number): string {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     weekday: 'short',
     month: 'short',
     day: 'numeric',
-  }).formatToParts(new Date());
+  }).formatToParts(new Date(nowMs));
   const weekday = parts.find((p) => p.type === 'weekday')?.value ?? '';
   const month = parts.find((p) => p.type === 'month')?.value ?? '';
   const day = parts.find((p) => p.type === 'day')?.value ?? '';
@@ -134,7 +134,13 @@ export function localDateTimeToUtcIso(
   const offset1 = getTzWallOffsetMs(targetWallMs, timeZone);
   const pass1 = targetWallMs - offset1;
   const offset2 = getTzWallOffsetMs(pass1, timeZone);
-  return new Date(targetWallMs - offset2).toISOString();
+
+  const iso = new Date(targetWallMs - offset2).toISOString();
+  const roundTrip = utcIsoToLocalInputs(iso, timeZone);
+  if (roundTrip.date !== dateStr || roundTrip.time !== timeStr) {
+    throw new RangeError('This local time does not exist in the campus time zone.');
+  }
+  return iso;
 }
 
 export function getCalendarCells(yearMonth: string): Array<{

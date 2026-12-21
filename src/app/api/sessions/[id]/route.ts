@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJsonObject } from '@/lib/http/jsonBody';
 import { getAuthenticatedSession } from '@/lib/auth/session';
 import { deleteSessionById, updateSessionById } from '@/lib/db/sessions';
 
@@ -22,12 +23,14 @@ export async function PATCH(
   }
 
   try {
-    const body = (await request.json()) as {
-      clockInAt?: string;
-      clockOutAt?: string | null;
-      note?: string | null;
-    };
+    const body = await readJsonObject(request);
+    if (body instanceof Response) return body;
 
+    if ((body.clockInAt !== undefined && typeof body.clockInAt !== 'string') ||
+        (body.clockOutAt != null && typeof body.clockOutAt !== 'string') ||
+        (body.note != null && (typeof body.note !== 'string' || body.note.length > 8000))) {
+      return NextResponse.json({ error: 'Invalid session fields.' }, { status: 400 });
+    }
     const result = await updateSessionById(auth.sub, sessionId, {
       clockInAt: body.clockInAt,
       clockOutAt: body.clockOutAt,

@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
+import { readJsonObject } from '@/lib/http/jsonBody';
 import { getAuthenticatedSession } from '@/lib/auth/session';
 import { randomUUID } from 'node:crypto';
 import { ensureUserSettings, runUserTransaction } from '@/lib/db/queries';
-import type { PacingMode, UserSettings } from '@/types';
+import type { UserSettings } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,16 +14,8 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const body = (await request.json()) as {
-      monthly_target_hours?: number;
-      safe_buffer_hours?: number;
-      use_safe_buffer?: boolean;
-      pacing_mode?: PacingMode;
-      custom_wifi_ssid?: string | null;
-      custom_radius_m?: number | null;
-      sound_enabled?: boolean;
-      regenerate_webhook_token?: boolean;
-    };
+    const body = await readJsonObject(request);
+    if (body instanceof Response) return body;
 
     const updates: string[] = [];
     const values: unknown[] = [];
@@ -55,7 +48,7 @@ export async function PATCH(request: Request) {
     }
 
     if (body.pacing_mode !== undefined) {
-      if (!['weekdays_only', 'all_days'].includes(body.pacing_mode)) {
+      if (body.pacing_mode !== 'weekdays_only' && body.pacing_mode !== 'all_days') {
         return NextResponse.json(
           { error: 'Invalid pacing_mode.' },
           { status: 400 }
@@ -66,10 +59,10 @@ export async function PATCH(request: Request) {
     }
 
     if (body.custom_wifi_ssid !== undefined) {
-      const cleaned =
-        typeof body.custom_wifi_ssid === 'string'
-          ? body.custom_wifi_ssid.trim() || null
-          : null;
+      if (body.custom_wifi_ssid !== null && (typeof body.custom_wifi_ssid !== 'string' || body.custom_wifi_ssid.length > 255)) {
+        return NextResponse.json({ error: 'Wi-Fi SSID must be a string of at most 255 characters or null.' }, { status: 400 });
+      }
+      const cleaned = body.custom_wifi_ssid?.trim() || null;
       updates.push(`custom_wifi_ssid = ?`);
       values.push(cleaned);
     }
@@ -78,7 +71,7 @@ export async function PATCH(request: Request) {
       if (body.custom_radius_m === null) {
         updates.push(`custom_radius_m = NULL`);
       } else {
-        const radius = Math.round(Number(body.custom_radius_m));
+        const radius = typeof body.custom_radius_m === 'number' ? Math.round(body.custom_radius_m) : NaN;
         if (Number.isNaN(radius) || radius < 20 || radius > 2000) {
           return NextResponse.json(
             { error: 'custom_radius_m must be between 20 and 2000 meters.' },

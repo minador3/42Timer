@@ -95,6 +95,7 @@ export interface DashboardData {
   settings: UserSettings;
   month: string; // YYYY-MM
   currentState: CurrentCampusState;
+  sessionVersion: string;
   activeSession: SessionRow | null;
   breakSession: SessionRow | null;
   lastCompletedSession: SessionRow | null;

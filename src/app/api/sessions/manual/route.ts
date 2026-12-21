@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJsonObject } from '@/lib/http/jsonBody';
 import { getAuthenticatedSession } from '@/lib/auth/session';
 import { createManualSession } from '@/lib/db/sessions';
 
@@ -11,19 +12,19 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = (await request.json()) as {
-      clockInAt?: string;
-      clockOutAt?: string;
-      note?: string | null;
-    };
+    const body = await readJsonObject(request);
+    if (body instanceof Response) return body;
 
-    if (!body.clockInAt || !body.clockOutAt) {
+    if (typeof body.clockInAt !== 'string' || typeof body.clockOutAt !== 'string') {
       return NextResponse.json(
         { error: 'Both clockInAt and clockOutAt are required.' },
         { status: 400 }
       );
     }
 
+    if (body.note != null && (typeof body.note !== 'string' || body.note.length > 8000)) {
+      return NextResponse.json({ error: 'Note must be a string of at most 8000 characters.' }, { status: 400 });
+    }
     const result = await createManualSession(
       auth.sub,
       body.clockInAt,

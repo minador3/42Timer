@@ -7,6 +7,7 @@ interface LoginScreenProps {
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
+  access_denied: 'Sign-in was cancelled. Please try again.',
   oauth_not_configured:
     '42 Intra OAuth credentials are not configured yet on this server.',
   invalid_oauth_state:
@@ -20,7 +21,9 @@ const ERROR_MESSAGES: Record<string, string> = {
 
 export function LoginScreen({ authError }: LoginScreenProps) {
   const resolvedError = authError
-    ? ERROR_MESSAGES[authError] || `Sign-in notice: ${authError}`
+    ? typeof authError === 'string' && Object.hasOwn(ERROR_MESSAGES, authError)
+      ? ERROR_MESSAGES[authError]
+      : 'Could not complete 42 Intra sign-in. Please try again.'
     : null;
 
   return (
@@ -58,8 +61,8 @@ export function LoginScreen({ authError }: LoginScreenProps) {
               return (
                 <circle
                   key={idx}
-                  cx={x}
-                  cy={y}
+                  cx={x.toFixed(3)}
+                  cy={y.toFixed(3)}
                   r={active ? 1.8 : 1.3}
                   fill={active ? '#18181B' : '#6E6A63'}
                   fillOpacity={active ? 0.72 : 0.25}

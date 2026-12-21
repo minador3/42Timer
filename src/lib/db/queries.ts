@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DateTime } from 'luxon';
 import { rawQuery, withTransaction } from './pool';
 import type { PoolClient, QueryResult } from './pool';
+import { readCurrentSession, sessionVersion } from './sessionState';
 import type {
   Campus,
   CurrentCampusState,
@@ -33,24 +34,24 @@ export function isValidYearMonth(month: string): boolean {
   return year >= 1000 && mm >= 1 && mm <= 12;
 }
 
-export function getCurrentYearMonthInTz(timezone: string): string {
+export function getCurrentYearMonthInTz(timezone: string, now = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone,
     year: 'numeric',
     month: '2-digit',
-  }).formatToParts(new Date());
+  }).formatToParts(now);
   const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
   const m = parts.find((p) => p.type === 'month')?.value ?? '01';
   return `${y}-${m}`;
 }
 
-export function getTodayDateInTz(timezone: string): string {
+export function getTodayDateInTz(timezone: string, now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).format(new Date());
+  }).format(now);
 }
 
 export function runUserTransaction<T>(userId: string, fn: (client: PoolClient) => Promise<T>) {
@@ -94,20 +95,33 @@ async function getPeriodSessions(
 function clamp(row: SessionRow, period: Period, now: Date) {
   return {
     start: Math.max(+new Date(row.clock_in_at), +period.start),
-    end: Math.min(+(row.clock_out_at ? new Date(row.clock_out_at) : now), +period.end),
+    end: Math.min(+(row.clock_out_at ? new Date(row.clock_out_at) : now), +period.end, +now),
   };
+}
+
+function unionMilliseconds(intervals: { start: number; end: number }[]) {
+  let milliseconds = 0;
+  let coveredUntil = -Infinity;
+  for (const { start, end } of intervals) {
+    if (end <= start) continue;
+    milliseconds += Math.max(0, end - Math.max(start, coveredUntil));
+    coveredUntil = Math.max(coveredUntil, end);
+  }
+  return milliseconds;
 }
 
 async function getPeriodTrackedSeconds(userId: string, period: Period, now: Date, client?: PoolClient) {
   const rows = await getPeriodSessions(userId, period, now, client);
-  return Math.round(rows.reduce((seconds, row) => {
-    const { start, end } = clamp(row, period, now);
-    return seconds + Math.max(0, end - start) / 1000;
-  }, 0));
+  return Math.round(unionMilliseconds(rows.map((row) => clamp(row, period, now))) / 1000);
 }
 
-export function getMonthTrackedSeconds(userId: string, yearMonth: string, timezone: string, client?: PoolClient) {
-  return getPeriodTrackedSeconds(userId, monthlyPeriod(yearMonth, timezone), new Date(), client);
+async function readDatabaseClock(client: PoolClient) {
+  const { rows: [row] } = await client.query<{ now: Date }>('SELECT UTC_TIMESTAMP(3) AS now');
+  return row.now;
+}
+
+export async function getMonthTrackedSeconds(userId: string, yearMonth: string, timezone: string, client: PoolClient = { query }) {
+  return getPeriodTrackedSeconds(userId, monthlyPeriod(yearMonth, timezone), await readDatabaseClock(client), client);
 }
 
 function sliceSessions(rows: SessionRow[], period: Period, timezone: string, now: Date): SlicedInterval[] {
@@ -175,9 +189,7 @@ export async function getUserWithCampusAndSettings(userId: string): Promise<{
     campus = defaultCampusRes.rows[0];
   }
 
-  await ensureUserSettings(user.id);
-
-  const settingsRes = await query<{
+  const readSettings = () => query<{
     user_id: string;
     monthly_target_hours: string | number;
     safe_buffer_hours: string | number;
@@ -195,7 +207,12 @@ export async function getUserWithCampusAndSettings(userId: string): Promise<{
     [user.id]
   );
 
-  const rawSettings = settingsRes.rows[0];
+  let { rows: [rawSettings] } = await readSettings();
+  if (!rawSettings) {
+    await ensureUserSettings(user.id);
+    ({ rows: [rawSettings] } = await readSettings());
+  }
+  if (!campus || !rawSettings) throw new Error('Dashboard configuration is unavailable.');
 
   return {
     user,
@@ -221,132 +238,64 @@ export async function getDashboardData(
   const bundle = await getUserWithCampusAndSettings(userId);
   if (!bundle) return null;
 
-  const { user, campus, settings } = bundle;
-  const tz = campus.timezone || 'Asia/Dubai';
-  const month =
-    requestedMonth && isValidYearMonth(requestedMonth)
-      ? requestedMonth
-      : getCurrentYearMonthInTz(tz);
-  const now = new Date();
-  const period = monthlyPeriod(month, tz);
-
-  const [sessions, latestRes, adjRes] = await Promise.all([
-    getPeriodSessions(user.id, period, now),
-    query<SessionRow & { seconds_since_out: number | null }>(
-      `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note,
-              CASE WHEN clock_out_at IS NOT NULL
-                   THEN TIMESTAMPDIFF(MICROSECOND, clock_out_at, UTC_TIMESTAMP(3)) / 1000000
-                   ELSE NULL
-              END AS seconds_since_out
-       FROM sessions
-       WHERE user_id = ?
-       ORDER BY clock_in_at DESC
-       LIMIT 1`,
-      [user.id]
-    ),
-    query<MonthlyAdjustment>(
+  return withTransaction(async (client) => {
+    const { user, campus, settings } = bundle;
+    const tz = campus.timezone;
+    const now = await readDatabaseClock(client);
+    const currentMonth = getCurrentYearMonthInTz(tz, now);
+    const todayDate = getTodayDateInTz(tz, now);
+    const month = requestedMonth && isValidYearMonth(requestedMonth) ? requestedMonth : currentMonth;
+    const period = monthlyPeriod(month, tz);
+    const sessions = await getPeriodSessions(user.id, period, now, client);
+    const latest = await readCurrentSession(client, user.id);
+    const { rows: [adjustment = null] } = await client.query<MonthlyAdjustment>(
       `SELECT id, user_id, month_key AS \`year_month\`, delta_seconds, official_reported_seconds, note
-       FROM monthly_adjustments
-       WHERE user_id = ? AND month_key = ?`,
+       FROM monthly_adjustments WHERE user_id = ? AND month_key = ?`,
       [user.id, month]
-    ),
-  ]);
+    );
 
-  const days: Record<string, DaySummary> = {};
-  let trackedSeconds = 0;
-
-  for (const row of sliceSessions(sessions, period, tz, now)) {
-    const dur = Math.max(0, Number(row.duration_seconds));
-    trackedSeconds += dur;
-
-    if (!days[row.date]) {
-      days[row.date] = {
-        date: row.date,
-        total_seconds: 0,
-        has_overnight_stay: false,
-        intervals: [],
-      };
+    const days: Record<string, DaySummary> = {};
+    for (const row of sliceSessions(sessions, period, tz, now)) {
+      days[row.date] ??= { date: row.date, total_seconds: 0, has_overnight_stay: false, intervals: [] };
+      days[row.date].intervals.push(row);
+    }
+    for (const day of Object.values(days)) {
+      const milliseconds = unionMilliseconds(day.intervals.map((row) => ({
+        start: Date.parse(row.slice_start),
+        end: Date.parse(row.slice_end),
+      })));
+      day.total_seconds = Math.round(milliseconds / 1000);
+      day.has_overnight_stay = day.total_seconds >= 16 * 3600;
     }
 
-    days[row.date].total_seconds += dur;
-    days[row.date].intervals.push({
-      ...row,
-      duration_seconds: dur,
-    });
-  }
-
-  for (const day of Object.values(days)) {
-    day.total_seconds = Math.round(day.total_seconds);
-    day.has_overnight_stay = day.total_seconds >= 16 * 3600;
-  }
-
-  const latest = latestRes.rows[0] ?? null;
-  let currentState: CurrentCampusState = 'off_campus';
-  let activeSession: SessionRow | null = null;
-  let breakSession: SessionRow | null = null;
-  let lastCompletedSession: SessionRow | null = null;
-
-  if (latest) {
-    const cleanRow: SessionRow = {
-      id: latest.id,
-      user_id: latest.user_id,
+    const session = latest && {
+      ...latest,
       clock_in_at: new Date(latest.clock_in_at).toISOString(),
-      clock_out_at: latest.clock_out_at
-        ? new Date(latest.clock_out_at).toISOString()
-        : null,
-      status: latest.status,
-      trigger_in: latest.trigger_in,
-      trigger_out: latest.trigger_out,
+      clock_out_at: latest.clock_out_at && new Date(latest.clock_out_at).toISOString(),
       is_edited: Boolean(latest.is_edited),
-      note: latest.note,
     };
+    const activeSession = session?.clock_out_at === null ? session : null;
+    const breakSession = session?.status === 'on_break' ? session : null;
+    const currentState: CurrentCampusState = activeSession ? 'clocked_in' : breakSession ? 'on_break' : 'off_campus';
+    const age = session?.clock_out_at ? +now - Date.parse(session.clock_out_at) : Infinity;
+    const lastCompletedSession = session?.status === 'completed' && age >= 0 && age <= 60_000 ? session : null;
+    const trackedSeconds = Math.round(unionMilliseconds(sessions.map((row) => clamp(row, period, now))) / 1000);
+    const deltaSeconds = adjustment ? Number(adjustment.delta_seconds) : 0;
 
-    if (cleanRow.clock_out_at === null) {
-      currentState = 'clocked_in';
-      activeSession = cleanRow;
-    } else if (cleanRow.status === 'on_break') {
-      currentState = 'on_break';
-      breakSession = cleanRow;
-    } else if (
-      cleanRow.status === 'completed' &&
-      latest.seconds_since_out !== null &&
-      latest.seconds_since_out <= 60
-    ) {
-      lastCompletedSession = cleanRow;
+    let todaySeconds = days[todayDate]?.total_seconds ?? 0;
+    if (month !== currentMonth) {
+      const day = DateTime.fromISO(todayDate, { zone: tz }).startOf('day');
+      todaySeconds = await getPeriodTrackedSeconds(user.id, {
+        start: day.toJSDate(),
+        end: day.plus({ days: 1 }).startOf('day').toJSDate(),
+      }, now, client);
     }
-  }
-
-  const adjustment = adjRes.rows[0] ?? null;
-  const roundedTracked = Math.round(trackedSeconds);
-  const deltaSeconds = adjustment ? Number(adjustment.delta_seconds) : 0;
-  const effectiveTotalSeconds = Math.max(0, roundedTracked + deltaSeconds);
-
-  const todayDate = getTodayDateInTz(tz);
-  let todaySeconds = days[todayDate]?.total_seconds ?? 0;
-  if (!days[todayDate] && month !== getCurrentYearMonthInTz(tz)) {
-    const day = DateTime.fromISO(todayDate, { zone: tz }).startOf('day');
-    todaySeconds = await getPeriodTrackedSeconds(user.id, {
-      start: day.toJSDate(),
-      end: day.plus({ days: 1 }).toJSDate(),
-    }, now);
-  }
-
-  return {
-    user,
-    campus,
-    settings,
-    month,
-    currentState,
-    activeSession,
-    breakSession,
-    lastCompletedSession,
-    trackedSeconds: roundedTracked,
-    deltaSeconds,
-    effectiveTotalSeconds,
-    adjustment,
-    days,
-    todayDate,
-    todaySeconds,
-    serverNow: now.toISOString(),
-  };
+    return {
+      user, campus, settings, month, currentState, activeSession, breakSession, lastCompletedSession,
+      sessionVersion: sessionVersion(latest),
+      trackedSeconds, deltaSeconds,
+      effectiveTotalSeconds: Math.max(0, trackedSeconds + deltaSeconds),
+      adjustment, days, todayDate, todaySeconds, serverNow: now.toISOString(),
+    };
+  }, true);
 }

@@ -19,6 +19,7 @@ export function getPool(): Pool {
     timezone: 'Z',
     ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: true, verifyIdentity: true } : undefined,
     connectionLimit: 12,
+    queueLimit: 48,
     connectTimeout: 5000,
     charset: 'utf8mb4',
   });
@@ -45,10 +46,12 @@ export async function rawQuery<T = Record<string, unknown>>(sql: string, params?
   return clientFor(getPool()).query<T>(sql, params);
 }
 
-export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>, consistentSnapshot = false): Promise<T> {
   const connection = await getPool().getConnection();
   try {
-    await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    await connection.query(consistentSnapshot
+      ? 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'
+      : 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     await connection.beginTransaction();
     const result = await fn(clientFor(connection));
     await connection.commit();

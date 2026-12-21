@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { DateTime } from 'luxon';
 import type { PoolClient } from './pool';
 import { runUserTransaction } from './queries';
+import { readCurrentSession, sessionVersion, type UndoTarget } from './sessionState';
 import type { SessionRow } from '@/types';
 
 export interface ServiceResult<T> {
@@ -8,6 +10,16 @@ export interface ServiceResult<T> {
   status: number;
   data?: T;
   error?: string;
+}
+
+function parseManualTimestamp(value: unknown): Date | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
+    return null;
+  }
+
+  const timestamp = DateTime.fromISO(value, { zone: 'utc' });
+  if (!timestamp.isValid || timestamp.year < 1000 || timestamp.year > 9999) return null;
+  return timestamp.toJSDate();
 }
 
 function normalizeSession(row: SessionRow): SessionRow {
@@ -24,206 +36,115 @@ async function readSession(client: PoolClient, id: string): Promise<SessionRow> 
   return normalizeSession(result.rows[0]);
 }
 
+const staleSession = {
+  ok: false,
+  status: 409,
+  error: 'Session state changed. Check the refreshed timer before retrying.',
+} as const;
+
 export async function clockInUser(
   userId: string,
   trigger: string = 'manual',
-  note?: string | null
+  note?: string | null,
+  expectedVersion?: string
 ): Promise<ServiceResult<{ session: SessionRow; alreadyActive: boolean }>> {
   return runUserTransaction(userId, async (client) => {
-    const openRes = await client.query<SessionRow>(
-      `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
-       FROM sessions
-       WHERE user_id = ? AND clock_out_at IS NULL
-       FOR UPDATE`, [userId]
-    );
-
-    if (openRes.rows[0]) {
-      return {
-        ok: true,
-        status: 200,
-        data: { session: normalizeSession(openRes.rows[0]), alreadyActive: true },
-      };
+    const current = await readCurrentSession(client, userId);
+    if (expectedVersion !== undefined && sessionVersion(current) !== expectedVersion) return staleSession;
+    if (current && current.clock_out_at === null) {
+      return { ok: true, status: 200, data: { session: normalizeSession(current), alreadyActive: true } };
     }
 
-    // Ensure strict > previous clock_out_at even on sub-millisecond rapid actions
-    const latestRes = await client.query<{ clock_out_at: string | null }>(
-      `SELECT clock_out_at
-       FROM sessions
-       WHERE user_id = ?
-       ORDER BY clock_in_at DESC
-       LIMIT 1
-       FOR UPDATE`, [userId]
-    );
-
-    const prevOut = latestRes.rows[0]?.clock_out_at ?? null;
+    const prevOut = current?.clock_out_at ?? null;
+    if (prevOut && new Date(prevOut).getTime() > Date.now() + 1000) {
+      return { ok: false, status: 409, error: 'Correct the future session before clocking in.' };
+    }
     const id = randomUUID();
     await client.query(
       `INSERT INTO sessions (id, user_id, clock_in_at, status, trigger_in, note)
-       VALUES (?, ?, GREATEST(UTC_TIMESTAMP(3), COALESCE(DATE_ADD(?, INTERVAL 1000 MICROSECOND), UTC_TIMESTAMP(3))), 'active', ?, ?)`,
+       VALUES (?, ?, GREATEST(UTC_TIMESTAMP(3), COALESCE(?, UTC_TIMESTAMP(3))), 'active', ?, ?)`,
       [id, userId, prevOut, trigger, note ?? null]
     );
-
-    return {
-      ok: true,
-      status: 200,
-      data: { session: await readSession(client, id), alreadyActive: false },
-    };
+    return { ok: true, status: 200, data: { session: await readSession(client, id), alreadyActive: false } };
   });
 }
 
 export async function stepOutBreakUser(
   userId: string,
-  trigger: string = 'break'
-): Promise<ServiceResult<{ session: SessionRow | null; alreadyOnBreak: boolean }>> {
+  trigger: string = 'break',
+  expectedVersion?: string
+): Promise<ServiceResult<{ session: SessionRow; alreadyOnBreak: boolean }>> {
   return runUserTransaction(userId, async (client) => {
-    const openRes = await client.query<SessionRow>(
-      `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
-       FROM sessions
-       WHERE user_id = ? AND clock_out_at IS NULL
-       FOR UPDATE`, [userId]
-    );
-
-    const open = openRes.rows[0];
-    if (!open) {
-      const latestRes = await client.query<SessionRow>(
-        `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
-         FROM sessions
-         WHERE user_id = ?
-         ORDER BY clock_in_at DESC
-         LIMIT 1`, [userId]
-      );
-      const latest = latestRes.rows[0];
-      if (latest && latest.status === 'on_break') {
-        return {
-          ok: true,
-          status: 200,
-          data: { session: normalizeSession(latest), alreadyOnBreak: true },
-        };
-      }
-      return {
-        ok: false,
-        status: 400,
-        error: 'No active campus session to step out from.',
-      };
+    const current = await readCurrentSession(client, userId);
+    if (expectedVersion !== undefined && sessionVersion(current) !== expectedVersion) return staleSession;
+    if (current?.status === 'on_break') {
+      return { ok: true, status: 200, data: { session: normalizeSession(current), alreadyOnBreak: true } };
+    }
+    if (!current || current.clock_out_at !== null) {
+      return { ok: false, status: 400, error: 'No active campus session to step out from.' };
     }
 
     await client.query(
       `UPDATE sessions
        SET clock_out_at = GREATEST(UTC_TIMESTAMP(3), DATE_ADD(clock_in_at, INTERVAL 1000 MICROSECOND)),
-           status = 'on_break',
-           trigger_out = ?
-       WHERE id = ?`, [trigger, open.id]);
-
-    return {
-      ok: true,
-      status: 200,
-      data: { session: await readSession(client, open.id), alreadyOnBreak: false },
-    };
+           status = 'on_break', trigger_out = ?
+       WHERE id = ?`, [trigger, current.id]);
+    return { ok: true, status: 200, data: { session: await readSession(client, current.id), alreadyOnBreak: false } };
   });
 }
 
 export async function clockOutUser(
   userId: string,
-  trigger: string = 'manual'
-): Promise<ServiceResult<{ session: SessionRow | null; alreadyOffCampus: boolean }>> {
+  trigger: string = 'manual',
+  expectedVersion?: string
+): Promise<ServiceResult<{ session: SessionRow | null; alreadyOffCampus: boolean; undo?: UndoTarget }>> {
   return runUserTransaction(userId, async (client) => {
-    const openRes = await client.query<SessionRow>(
-      `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
-       FROM sessions
-       WHERE user_id = ? AND clock_out_at IS NULL
-       FOR UPDATE`, [userId]
-    );
+    const current = await readCurrentSession(client, userId);
+    if (expectedVersion !== undefined && sessionVersion(current) !== expectedVersion) return staleSession;
+    if (!current || (current.clock_out_at !== null && current.status !== 'on_break')) {
+      return { ok: true, status: 200, data: { session: null, alreadyOffCampus: true } };
+    }
 
-    const open = openRes.rows[0];
-    if (open) {
+    const onBreak = current.status === 'on_break';
+    if (onBreak) {
+      await client.query(
+        `UPDATE sessions SET status = 'completed', trigger_out = COALESCE(NULLIF(?, 'manual'), trigger_out, ?)
+         WHERE id = ?`, [trigger, trigger, current.id]);
+    } else {
       await client.query(
         `UPDATE sessions
          SET clock_out_at = GREATEST(UTC_TIMESTAMP(3), DATE_ADD(clock_in_at, INTERVAL 1000 MICROSECOND)),
-             status = 'completed',
-             trigger_out = ?
-         WHERE id = ?`, [trigger, open.id]);
-
-      return {
-        ok: true,
-        status: 200,
-        data: { session: await readSession(client, open.id), alreadyOffCampus: false },
-      };
+             status = 'completed', trigger_out = ?
+         WHERE id = ?`, [trigger, current.id]);
     }
 
-    // If currently on break, transition the break marker session to completed
-    const latestRes = await client.query<SessionRow>(
-      `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
-       FROM sessions
-       WHERE user_id = ?
-       ORDER BY clock_in_at DESC
-       LIMIT 1
-       FOR UPDATE`, [userId]
-    );
-
-    const latest = latestRes.rows[0];
-    if (latest && latest.status === 'on_break') {
-      await client.query(
-        `UPDATE sessions
-         SET status = 'completed',
-             trigger_out = COALESCE(NULLIF(?, 'manual'), trigger_out, ?)
-         WHERE id = ?`, [trigger, trigger, latest.id]);
-      return {
-        ok: true,
-        status: 200,
-        data: { session: await readSession(client, latest.id), alreadyOffCampus: false },
-      };
-    }
-
+    const session = await readSession(client, current.id);
     return {
       ok: true,
       status: 200,
-      data: { session: null, alreadyOffCampus: true },
+      data: {
+        session,
+        alreadyOffCampus: false,
+        undo: { version: sessionVersion(session), restoreStatus: onBreak ? 'on_break' : 'active', restoreTrigger: current.trigger_out },
+      },
     };
   });
 }
 
 export async function undoLastClockOut(
-  userId: string
+  userId: string,
+  undo: UndoTarget
 ): Promise<ServiceResult<{ session: SessionRow }>> {
   return runUserTransaction(userId, async (client) => {
-    const openRes = await client.query<{ id: string }>(
-      `SELECT id FROM sessions WHERE user_id = ? AND clock_out_at IS NULL FOR UPDATE`, [userId]
-    );
-    if (openRes.rows[0]) {
-      return { ok: false, status: 409, error: 'You are already clocked in.' };
-    }
-
-    const latestRes = await client.query<SessionRow & { age_seconds: number | null }>(
-      `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note,
-              TIMESTAMPDIFF(MICROSECOND, clock_out_at, UTC_TIMESTAMP(3)) / 1000000 AS age_seconds
-       FROM sessions
-       WHERE user_id = ?
-       ORDER BY clock_in_at DESC
-       LIMIT 1
-       FOR UPDATE`, [userId]
-    );
-
-    const latest = latestRes.rows[0];
-    if (!latest || !latest.clock_out_at || latest.status !== 'completed') {
-      return { ok: false, status: 404, error: 'No recent completed session to undo.' };
-    }
-
-    if (latest.age_seconds === null || latest.age_seconds > 60) {
-      return { ok: false, status: 400, error: 'The 60-second undo window has expired.' };
-    }
+    const current = await readCurrentSession(client, userId);
+    if (!current || current.status !== 'completed' || sessionVersion(current) !== undo.version) return staleSession;
 
     await client.query(
-      `UPDATE sessions
-       SET clock_out_at = NULL,
-           status = 'active',
-           trigger_out = NULL
-       WHERE id = ?`, [latest.id]);
+      `UPDATE sessions SET clock_out_at = ?, status = ?, trigger_out = ? WHERE id = ?`,
+      [undo.restoreStatus === 'on_break' ? current.clock_out_at : null, undo.restoreStatus, undo.restoreTrigger, current.id]
+    );
 
-    return {
-      ok: true,
-      status: 200,
-      data: { session: await readSession(client, latest.id) },
-    };
+    return { ok: true, status: 200, data: { session: await readSession(client, current.id) } };
   });
 }
 
@@ -233,14 +154,18 @@ export async function createManualSession(
   clockOutIso: string,
   note?: string | null
 ): Promise<ServiceResult<{ session: SessionRow; mergedCount: number }>> {
-  const startDate = new Date(clockInIso);
-  const endDate = new Date(clockOutIso);
+  const startDate = parseManualTimestamp(clockInIso);
+  const endDate = parseManualTimestamp(clockOutIso);
 
-  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+  if (!startDate || !endDate) {
     return { ok: false, status: 400, error: 'Invalid start or end timestamp.' };
   }
   if (endDate.getTime() <= startDate.getTime()) {
     return { ok: false, status: 400, error: 'Clock-out time must be after clock-in time.' };
+  }
+
+  if (endDate.getTime() > Date.now()) {
+    return { ok: false, status: 400, error: 'A session cannot end in the future.' };
   }
 
   return runUserTransaction(userId, async (client) => {
@@ -333,25 +258,40 @@ export async function updateSessionById(
       return { ok: false, status: 404, error: 'Session not found.' };
     }
 
-    const nextStart = updates.clockInAt
-      ? new Date(updates.clockInAt)
-      : new Date(existing.clock_in_at);
+    if (updates.clockInAt === undefined && updates.clockOutAt === undefined) {
+      if (updates.note === undefined) {
+        return { ok: true, status: 200, data: { session: normalizeSession(existing), mergedCount: 0 } };
+      }
+      await client.query(
+        'UPDATE sessions SET note = ?, is_edited = TRUE WHERE id = ? AND user_id = ?',
+        [updates.note, sessionId, userId]
+      );
+      return { ok: true, status: 200, data: { session: await readSession(client, sessionId), mergedCount: 0 } };
+    }
 
-    if (Number.isNaN(nextStart.getTime())) {
+    const nextStart = updates.clockInAt === undefined
+      ? new Date(existing.clock_in_at)
+      : parseManualTimestamp(updates.clockInAt);
+
+    if (!nextStart) {
       return { ok: false, status: 400, error: 'Invalid clock-in timestamp.' };
     }
 
-    const hasExplicitOut = updates.clockOutAt !== undefined;
-    const nextOut = hasExplicitOut
-      ? updates.clockOutAt
-        ? new Date(updates.clockOutAt)
-        : null
-      : existing.clock_out_at
-        ? new Date(existing.clock_out_at)
-        : null;
+    if (updates.clockOutAt === null && existing.clock_out_at) {
+      return { ok: false, status: 400, error: 'A closed session cannot be reopened by editing it.' };
+    }
 
-    if (nextOut && Number.isNaN(nextOut.getTime())) {
+    const nextOut = updates.clockOutAt === undefined || updates.clockOutAt === null
+      ? existing.clock_out_at && new Date(existing.clock_out_at)
+      : parseManualTimestamp(updates.clockOutAt);
+
+    if (updates.clockOutAt != null && !nextOut) {
       return { ok: false, status: 400, error: 'Invalid clock-out timestamp.' };
+    }
+    const now = Date.now();
+    if ((updates.clockInAt !== undefined && nextStart.getTime() > now)
+      || (updates.clockOutAt != null && nextOut && nextOut.getTime() > now)) {
+      return { ok: false, status: 400, error: 'Session timestamps cannot be in the future.' };
     }
 
     if (nextOut && nextOut.getTime() <= nextStart.getTime()) {

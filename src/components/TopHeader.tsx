@@ -7,6 +7,7 @@ import { formatHeaderDate } from '@/lib/utils/time';
 interface TopHeaderProps {
   user: User;
   campus: Campus;
+  nowMs: number;
   onOpenSettings: () => void;
   onLogout: () => void;
 }
@@ -14,10 +15,11 @@ interface TopHeaderProps {
 export function TopHeader({
   user,
   campus,
+  nowMs,
   onOpenSettings,
   onLogout,
 }: TopHeaderProps) {
-  const todayFormatted = formatHeaderDate(campus.timezone || 'Asia/Dubai');
+  const todayFormatted = formatHeaderDate(campus.timezone || 'Asia/Dubai', nowMs);
 
   return (
     <header className="mb-4 flex items-center justify-between gap-2 lg:col-span-12 lg:row-start-1 lg:mb-0">

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJsonObject } from '@/lib/http/jsonBody';
 import { getAuthenticatedSession } from '@/lib/auth/session';
 import { stepOutBreakUser } from '@/lib/db/sessions';
 
@@ -11,17 +12,17 @@ export async function POST(request: Request) {
   }
 
   let trigger = 'break';
-  try {
-    const body = (await request.json()) as { trigger?: string };
-    if (body.trigger && ['manual', 'geofence', 'wifi_shortcut', 'break'].includes(body.trigger)) {
-      trigger = body.trigger;
-    }
-  } catch {
-    // Allow empty body
+  const body = await readJsonObject(request, true);
+  if (body instanceof Response) return body;
+  if (typeof body.expectedVersion !== 'string' || !body.expectedVersion || body.expectedVersion.length > 512) {
+    return NextResponse.json({ error: 'Reload the dashboard to get the current session.' }, { status: 400 });
+  }
+  if (typeof body.trigger === 'string' && ['manual', 'geofence', 'wifi_shortcut', 'break'].includes(body.trigger)) {
+    trigger = body.trigger;
   }
 
   try {
-    const result = await stepOutBreakUser(auth.sub, trigger);
+    const result = await stepOutBreakUser(auth.sub, trigger, body.expectedVersion);
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }

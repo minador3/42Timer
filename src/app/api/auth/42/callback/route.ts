@@ -40,13 +40,17 @@ export async function GET(request: Request) {
   const oauthError = url.searchParams.get('error');
 
   if (oauthError) {
-    return NextResponse.redirect(`${origin}/?auth_error=${encodeURIComponent(oauthError)}`);
+    const notice = oauthError === 'access_denied' ? 'access_denied' : 'callback_exception';
+    return NextResponse.redirect(`${origin}/?auth_error=${notice}`);
   }
 
-  const storedState = (await cookies()).get(OAUTH_STATE_COOKIE_NAME)?.value;
+  const cookieStore = await cookies();
+  const storedState = cookieStore.get(OAUTH_STATE_COOKIE_NAME)?.value;
   if (!code || !state || !storedState || state !== storedState) {
     return NextResponse.redirect(`${origin}/?auth_error=invalid_oauth_state`);
   }
+
+  cookieStore.delete(OAUTH_STATE_COOKIE_NAME);
 
   const clientId = process.env.FORTYTWO_CLIENT_ID?.trim();
   const clientSecret = process.env.FORTYTWO_CLIENT_SECRET?.trim();
@@ -69,6 +73,8 @@ export async function GET(request: Request) {
         redirect_uri: redirectUri,
       }),
       cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!tokenRes.ok) {
@@ -86,6 +92,8 @@ export async function GET(request: Request) {
         Authorization: `Bearer ${tokenJson.access_token}`,
       },
       cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!meRes.ok) {
@@ -94,6 +102,10 @@ export async function GET(request: Request) {
     }
 
     const me = (await meRes.json()) as IntraMeResponse;
+    if (!me || !Number.isSafeInteger(me.id) || me.id <= 0 ||
+        typeof me.login !== 'string' || !me.login.trim() || me.login.length > 191) {
+      return NextResponse.redirect(`${origin}/?auth_error=profile_fetch_failed`);
+    }
 
     const primaryCampusId =
       me.campus_users?.find((cu) => cu.is_primary)?.campus_id ??
@@ -153,7 +165,6 @@ export async function GET(request: Request) {
     });
 
     const response = NextResponse.redirect(`${origin}/`);
-    response.cookies.delete(OAUTH_STATE_COOKIE_NAME);
     await setSessionCookie(
       response,
       {

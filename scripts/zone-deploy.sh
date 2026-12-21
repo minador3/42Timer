@@ -111,6 +111,7 @@ else
 fi
 [[ "$(main_sha)" == "$sha" ]] || exit 0
 (unset DATABASE_URL DATABASE_SSL; node --env-file="$env_file" "$release/scripts/migrate.mjs")
+[[ "$(main_sha)" == "$sha" ]] || exit 0
 
 previous_sha=$(cat "$previous/.release-sha")
 [[ "$previous_sha" =~ ^[0-9a-f]{40}$ && "$previous" == "$release_dir/$previous_sha" ]]

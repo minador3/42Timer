@@ -24,7 +24,7 @@ export function UndoToast({
           <div className="min-w-0">
             <p className="text-xs font-medium">Session clocked out</p>
             <p className="text-[11px] text-[#F5F0E6]/70">
-              Tap Undo within 6 seconds to resume.
+              Tap Undo within 6 seconds to restore the previous state.
             </p>
           </div>
 

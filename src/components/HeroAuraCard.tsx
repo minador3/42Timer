@@ -179,7 +179,11 @@ export function HeroAuraCard({
           aria-disabled={busyAction !== null}
           aria-busy={busyAction === 'clock_in' || busyAction === 'clock_out'}
           onPointerDown={(event) => {
+            if (event.pointerType === 'touch' && !event.isPrimary) hold.cancel();
             if (busyAction || event.button !== 0 || !event.isPrimary) return;
+            // WebKit can blur a focused button as the default mouse action.
+            event.preventDefault();
+            event.currentTarget.focus({ preventScroll: true });
             if (hold.start(`pointer:${event.pointerId}`, action)) {
               event.currentTarget.setPointerCapture(event.pointerId);
             }
@@ -289,7 +293,7 @@ export function HeroAuraCard({
             <span role="status" className="micro-label mt-2 text-[9px] font-bold text-[#18181B]">
               {busyAction === 'clock_in'
                 ? currentState === 'on_break' ? 'Resuming…' : 'Clocking in…'
-                : busyAction === 'clock_out' ? 'Clocking out…' : instruction}
+                : busyAction === 'clock_out' ? 'Clocking out…' : busyAction === 'sync' ? 'Sync required' : instruction}
             </span>
           </span>
         </button>

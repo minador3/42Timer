@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { localDateTimeToUtcIso } from '../../src/lib/utils/time';
 import { getCurrentYearMonthInTz, getTodayDateInTz, isValidYearMonth } from '../../src/lib/db/queries';
 
 test('month input must match a real month', () => {
@@ -14,4 +15,10 @@ test('campus day and month use Dubai local time at UTC month end', (context) => 
   assert.equal(getCurrentYearMonthInTz('Asia/Dubai'), '2026-12');
   assert.equal(getTodayDateInTz('Asia/Dubai'), '2026-12-01');
   assert.equal(getCurrentYearMonthInTz('UTC'), '2026-11');
+});
+
+test('manual campus time rejects invalid calendar dates and DST gaps', () => {
+  assert.equal(localDateTimeToUtcIso('2026-01-02', '00:30', 'Asia/Dubai'), '2026-01-01T20:30:00.000Z');
+  assert.throws(() => localDateTimeToUtcIso('2026-03-08', '02:30', 'America/New_York'), RangeError);
+  assert.throws(() => localDateTimeToUtcIso('2026-02-30', '08:00', 'Asia/Dubai'), RangeError);
 });

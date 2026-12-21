@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJsonObject } from '@/lib/http/jsonBody';
 import { getAuthenticatedSession } from '@/lib/auth/session';
 import { clockInUser } from '@/lib/db/sessions';
 
@@ -15,20 +16,23 @@ export async function POST(request: Request) {
   let trigger = 'manual';
   let note: string | null = null;
 
-  try {
-    const body = (await request.json()) as { trigger?: string; note?: string };
-    if (body.trigger && ALLOWED_TRIGGERS.has(body.trigger)) {
-      trigger = body.trigger;
-    }
-    if (typeof body.note === 'string') {
-      note = body.note.trim() || null;
-    }
-  } catch {
-    // Allow empty body
+  const body = await readJsonObject(request, true);
+  if (body instanceof Response) return body;
+  if (typeof body.expectedVersion !== 'string' || !body.expectedVersion || body.expectedVersion.length > 512) {
+    return NextResponse.json({ error: 'Reload the dashboard to get the current session.' }, { status: 400 });
+  }
+  if (typeof body.trigger === 'string' && ALLOWED_TRIGGERS.has(body.trigger)) {
+    trigger = body.trigger;
+  }
+  if (body.note != null && (typeof body.note !== 'string' || body.note.length > 8000)) {
+    return NextResponse.json({ error: 'Note must be a string of at most 8000 characters.' }, { status: 400 });
+  }
+  if (typeof body.note === 'string') {
+    note = body.note.trim() || null;
   }
 
   try {
-    const result = await clockInUser(auth.sub, trigger, note);
+    const result = await clockInUser(auth.sub, trigger, note, body.expectedVersion);
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }

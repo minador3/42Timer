@@ -11,7 +11,8 @@ cp -a migrations "$standalone/"
 cp scripts/migrate.mjs "$standalone/scripts/"
 printf '%s\n' "$sha" > "$standalone/.release-sha"
 test -f "$standalone/node_modules/mysql2/package.json"
-if find "$standalone" -name '.env*' -type f | grep -q .; then
+env_asset=$(find "$standalone" -name '.env*' -print -quit)
+if [[ -n "$env_asset" ]]; then
   printf 'Refusing to package environment files.\n' >&2
   exit 1
 fi

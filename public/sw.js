@@ -1,6 +1,5 @@
-const CACHE_NAME = '42timer-shell-v1';
-const SHELL_ASSETS = [
-  '/',
+const CACHE_NAME = '42timer-shell-v2';
+const PUBLIC_ASSETS = [
   '/manifest.json',
   '/icons/icon.svg',
   '/icons/icon-maskable.svg',
@@ -8,24 +7,18 @@ const SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(PUBLIC_ASSETS))
       .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key !== CACHE_NAME)
-            .map((key) => caches.delete(key))
-        )
-      )
+    caches.keys()
+      .then((keys) => Promise.all(keys
+        .filter((key) => key.startsWith('42timer-shell-') && key !== CACHE_NAME)
+        .map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });
@@ -37,34 +30,16 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache API responses or OAuth callbacks
-  if (url.pathname.startsWith('/api/')) return;
-
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          return response;
-        })
-        .catch(() => caches.match('/') || caches.match(request))
-    );
+  if (request.mode === 'navigate' && !url.pathname.startsWith('/api/')) {
+    event.respondWith(fetch(request).catch(() => new Response(
+      '42Timer is offline. Reconnect and reload to view your dashboard.',
+      { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } }
+    )));
     return;
   }
 
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
-  );
+  if (PUBLIC_ASSETS.includes(url.pathname) && !url.search) {
+    event.respondWith(caches.open(CACHE_NAME)
+      .then(async (cache) => (await cache.match(request)) || fetch(request)));
+  }
 });

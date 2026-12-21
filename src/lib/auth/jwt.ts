@@ -1,4 +1,5 @@
 import { SignJWT, jwtVerify } from 'jose';
+import type { UndoTarget } from '@/lib/db/sessionState';
 
 export interface SessionJwtPayload {
   sub: string; // users.id UUID
@@ -35,14 +36,46 @@ export async function verifySessionToken(
   try {
     const { payload } = await jwtVerify(token, getJwtSecret(), {
       algorithms: ['HS256'],
+      requiredClaims: ['sub', 'iat', 'exp'],
     });
-    if (!payload.sub || typeof payload.login !== 'string') {
+    if (payload.aud !== undefined || !payload.sub || typeof payload.login !== 'string') {
       return null;
     }
     return {
       sub: payload.sub,
       login: payload.login,
       intraId: Number(payload.intraId ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function signUndoReceipt(userId: string, target: UndoTarget): Promise<string> {
+  return new SignJWT({ ...target })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(userId)
+    .setAudience('42timer:undo')
+    .setIssuedAt()
+    .setExpirationTime('60s')
+    .sign(getJwtSecret());
+}
+
+export async function verifyUndoReceipt(token: string, userId: string): Promise<UndoTarget | null> {
+  try {
+    const { payload } = await jwtVerify(token, getJwtSecret(), {
+      algorithms: ['HS256'],
+      audience: '42timer:undo',
+      subject: userId,
+      requiredClaims: ['exp'],
+    });
+    if (typeof payload.version !== 'string' ||
+        (payload.restoreStatus !== 'active' && payload.restoreStatus !== 'on_break') ||
+        (payload.restoreTrigger !== null && typeof payload.restoreTrigger !== 'string')) return null;
+    return {
+      version: payload.version,
+      restoreStatus: payload.restoreStatus,
+      restoreTrigger: payload.restoreTrigger,
     };
   } catch {
     return null;

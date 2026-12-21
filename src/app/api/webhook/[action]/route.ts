@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJsonObject } from '@/lib/http/jsonBody';
 import { query } from '@/lib/db/queries';
 import { clockInUser, clockOutUser, stepOutBreakUser } from '@/lib/db/sessions';
 
@@ -31,13 +32,10 @@ export async function POST(
   }
 
   let trigger = 'wifi_shortcut';
-  try {
-    const body = (await request.json()) as { trigger?: string };
-    if (body.trigger && ['wifi_shortcut', 'geofence'].includes(body.trigger)) {
-      trigger = body.trigger;
-    }
-  } catch {
-    // Empty body is valid for iPhone Shortcuts
+  const body = await readJsonObject(request, true);
+  if (body instanceof Response) return body;
+  if (typeof body.trigger === 'string' && ['wifi_shortcut', 'geofence'].includes(body.trigger)) {
+    trigger = body.trigger;
   }
 
   try {
@@ -75,7 +73,7 @@ export async function POST(
 
     const result = await clockOutUser(userId, trigger);
     return NextResponse.json(
-      { ok: true, action: 'leave', ...result.data },
+      { ok: true, action: 'leave', session: result.data?.session, alreadyOffCampus: result.data?.alreadyOffCampus },
       { status: 200 }
     );
   } catch {

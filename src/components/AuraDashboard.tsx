@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { DashboardData, PacingMode } from '@/types';
 import { playAuraChime } from '@/lib/utils/audio';
@@ -19,15 +19,17 @@ interface AuraDashboardProps {
 
 export function AuraDashboard({ initialData }: AuraDashboardProps) {
   const [data, setData] = useState<DashboardData>(initialData);
-  const [viewedMonth, setViewedMonth] = useState<string>(initialData.month);
   const [nowMs, setNowMs] = useState<number>(() =>
     new Date(initialData.serverNow).getTime()
   );
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const actionPending = useRef(false);
+  const dashboardRequest = useRef(0);
+  const viewedMonthRef = useRef(initialData.month);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [showUndoToast, setShowUndoToast] = useState(false);
+  const [undoToken, setUndoToken] = useState<string | null>(null);
+  const [needsSync, setNeedsSync] = useState(false);
   const [undoBusy, setUndoBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -46,50 +48,81 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
   }, []);
 
   const refreshDashboard = useCallback(
-    async (targetMonth = viewedMonth) => {
+    async (targetMonth = viewedMonthRef.current) => {
+      if (targetMonth !== viewedMonthRef.current) return false;
+      const requestId = dashboardRequest.current + 1;
+      dashboardRequest.current = requestId;
       const res = await fetch(
         `/api/dashboard?month=${encodeURIComponent(targetMonth)}`,
-        { cache: 'no-store' }
+        { cache: 'no-store', signal: AbortSignal.timeout(10_000) }
       );
+      if (requestId !== dashboardRequest.current) return false;
       if (res.status === 401) {
         window.location.href = '/';
-        return;
+        return false;
       }
       if (!res.ok) {
-        setActionError('Could not refresh your dashboard. Pull to retry by changing month or reopening a day.');
-        return;
+        setActionError('Could not refresh the dashboard. Reload the page to try again.');
+        return false;
       }
       const next = (await res.json()) as DashboardData;
+      if (requestId !== dashboardRequest.current) return false;
       serverOffsetRef.current = new Date(next.serverNow).getTime() - Date.now();
       setData(next);
+      setNeedsSync(false);
       setNowMs(Date.now() + serverOffsetRef.current);
+      return true;
     },
-    [viewedMonth]
+    []
   );
 
-  // Compute live additional elapsed seconds since last server snapshot when active
-  const activeDeltaSinceFetch =
-    data.currentState === 'clocked_in' && data.activeSession
-      ? Math.max(
-          0,
-          Math.floor(
-            (nowMs - new Date(data.serverNow).getTime()) / 1000
-          )
-        )
-      : 0;
+  useEffect(() => {
+    const syncOnFocus = () => {
+      if (!actionPending.current) {
+        void refreshDashboard().catch(() => setActionError('Could not refresh the dashboard.'));
+      }
+    };
+    const syncOnVisibility = () => { if (!document.hidden) syncOnFocus(); };
+    const activeRefresh = data.currentState === 'clocked_in'
+      ? setInterval(syncOnVisibility, 30_000)
+      : undefined;
+    window.addEventListener('focus', syncOnFocus);
+    window.addEventListener('online', syncOnFocus);
+    document.addEventListener('visibilitychange', syncOnVisibility);
+    return () => {
+      window.removeEventListener('focus', syncOnFocus);
+      window.removeEventListener('online', syncOnFocus);
+      document.removeEventListener('visibilitychange', syncOnVisibility);
+      clearInterval(activeRefresh);
+    };
+  }, [data.currentState, refreshDashboard]);
 
-  const isViewingCurrentMonth =
-    viewedMonth === data.todayDate.slice(0, 7);
+  useEffect(() => {
+    return () => {
+      dashboardRequest.current++;
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    };
+  }, [refreshDashboard]);
 
-  const liveEffectiveMonthSeconds =
-    data.effectiveTotalSeconds +
-    (isViewingCurrentMonth ? activeDeltaSinceFetch : 0);
-  const liveTodaySeconds = data.todaySeconds + activeDeltaSinceFetch;
+  const campusDayFormatter = useMemo(() => new Intl.DateTimeFormat('en-CA', {
+    timeZone: data.campus.timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }), [data.campus.timezone]);
+  const campusDay = campusDayFormatter.format(nowMs);
+  const attemptedDayRefresh = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (campusDay === data.todayDate || actionPending.current || attemptedDayRefresh.current === campusDay) return;
+    attemptedDayRefresh.current = campusDay;
+    void refreshDashboard().catch(() => setActionError('Could not refresh the new campus day.'));
+  }, [campusDay, data.todayDate, busyAction, undoBusy, refreshDashboard]);
 
   const targetHours = data.settings.use_safe_buffer
     ? data.settings.safe_buffer_hours
     : data.settings.monthly_target_hours;
-  const quotaReached = liveEffectiveMonthSeconds >= targetHours * 3600;
+  const quotaReached = data.effectiveTotalSeconds >= targetHours * 3600;
 
   // Trigger celebratory chime once when crossing 100h quota
   useEffect(() => {
@@ -100,11 +133,11 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
     }
   }, [quotaReached]);
 
-  function triggerUndoWindow() {
-    setShowUndoToast(true);
+  function triggerUndoWindow(token: string) {
+    setUndoToken(token);
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     undoTimerRef.current = setTimeout(() => {
-      setShowUndoToast(false);
+      setUndoToken(null);
     }, 6000);
   }
 
@@ -113,36 +146,55 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
     setActionError(body?.error || fallback);
   }
 
+  async function reconcileTimer() {
+    setNeedsSync(true);
+    try {
+      const synced = await refreshDashboard();
+      if (synced) setActionError(null);
+      return synced;
+    } catch {
+      setActionError('Could not refresh the timer. Check your connection and retry sync.');
+      return false;
+    }
+  }
+
   async function runSessionAction(
     action: 'clock_in' | 'clock_out' | 'break',
     endpoint: string,
     trigger: string,
     failureMessage: string
   ) {
-    if (actionPending.current) return;
+    if (actionPending.current || needsSync) return;
     actionPending.current = true;
+    dashboardRequest.current++;
     setBusyAction(action);
     setActionError(null);
 
-    let saved = false;
     try {
       const res = await fetch(`/api/sessions/${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trigger }),
+        body: JSON.stringify({ trigger, expectedVersion: data.sessionVersion }),
+        signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) {
+        if (res.status === 409 || res.status >= 500) await reconcileTimer();
         await reportFailure(res, failureMessage);
         return;
       }
 
-      saved = true;
-      if (action === 'clock_in') setShowUndoToast(false);
+      const receipt = action === 'clock_out'
+        ? ((await res.json()) as { undoToken?: string }).undoToken
+        : undefined;
+      if (action === 'clock_in') setUndoToken(null);
       playAuraChime(action, data.settings.sound_enabled);
-      await refreshDashboard();
-      if (action === 'clock_out') triggerUndoWindow();
+      const synced = await reconcileTimer();
+      if (synced && receipt) triggerUndoWindow(receipt);
     } catch {
-      setActionError(saved ? 'Session saved. Reload to update the timer.' : failureMessage);
+      const synced = await reconcileTimer();
+      setActionError(synced
+        ? 'The response was interrupted. Check the refreshed timer before retrying.'
+        : 'Session change unconfirmed. Retry sync to continue.');
     } finally {
       actionPending.current = false;
       setBusyAction(null);
@@ -162,22 +214,29 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
   }
 
   async function handleUndoClockOut() {
-    if (actionPending.current) return;
+    if (actionPending.current || needsSync || !undoToken) return;
     actionPending.current = true;
+    dashboardRequest.current++;
     setUndoBusy(true);
     try {
-      const res = await fetch('/api/sessions/undo', { method: 'POST' });
+      const res = await fetch('/api/sessions/undo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ undoToken }),
+        signal: AbortSignal.timeout(15_000),
+      });
       if (!res.ok) {
+        if (res.status === 409 || res.status >= 500) await reconcileTimer();
         await reportFailure(res, 'Could not undo clock-out. Please try again.');
         return;
       }
-      setActionError(null);
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-      setShowUndoToast(false);
+      setUndoToken(null);
       playAuraChime('clock_in', data.settings.sound_enabled);
-      await refreshDashboard();
+      await reconcileTimer();
     } catch {
-      setActionError('Network error — could not undo. Please try again.');
+      await reconcileTimer();
+      setActionError('Undo response interrupted. Check the timer before taking another action.');
     } finally {
       actionPending.current = false;
       setUndoBusy(false);
@@ -216,9 +275,13 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
   }
 
   async function handleChangeMonth(delta: number) {
-    const nextMonth = shiftYearMonth(viewedMonth, delta);
-    setViewedMonth(nextMonth);
-    await refreshDashboard(nextMonth);
+    const nextMonth = shiftYearMonth(viewedMonthRef.current, delta);
+    viewedMonthRef.current = nextMonth;
+    try {
+      await refreshDashboard(nextMonth);
+    } catch {
+      if (viewedMonthRef.current === nextMonth) setActionError('Could not load the selected month.');
+    }
   }
 
   async function handleLogout() {
@@ -231,16 +294,22 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
       <TopHeader
         user={data.user}
         campus={data.campus}
+        nowMs={nowMs}
         onOpenSettings={() => setShowSettings(true)}
         onLogout={handleLogout}
       />
 
-      {actionError && (
+      {(actionError || needsSync) && (
         <div
           role="alert"
           className="fixed left-1/2 top-4 z-50 flex w-[calc(100%-2rem)] max-w-[428px] -translate-x-1/2 items-start justify-between gap-3 rounded-2xl border border-[#FF6B2C]/40 bg-[#FFF1E8]/95 px-4 py-3 text-xs leading-relaxed text-[#18181B] shadow-xl backdrop-blur-[3px]"
         >
-          <span>{actionError}</span>
+          <span>{actionError || 'Syncing the timer before another action.'}</span>
+          {needsSync && (
+            <button type="button" disabled={Boolean(busyAction || undoBusy)} onClick={() => void reconcileTimer()} className="shrink-0 font-semibold underline">
+              Retry sync
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActionError(null)}
@@ -257,35 +326,33 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
         activeSession={data.activeSession}
         breakSession={data.breakSession}
         nowMs={nowMs}
-        todaySeconds={liveTodaySeconds}
+        todaySeconds={data.todaySeconds}
         quotaReached={quotaReached}
         campusName={data.campus.name}
         timezone={data.campus.timezone}
-        busyAction={busyAction ?? (undoBusy ? 'undo' : null)}
+        busyAction={busyAction ?? (undoBusy ? 'undo' : needsSync ? 'sync' : null)}
         onClockIn={handleClockIn}
         onBreak={handleBreak}
         onClockOut={handleClockOut}
       />
 
       <QuotaCard
-        effectiveTotalSeconds={liveEffectiveMonthSeconds}
+        effectiveTotalSeconds={data.effectiveTotalSeconds}
         deltaSeconds={data.deltaSeconds}
         adjustment={data.adjustment}
         settings={data.settings}
-        viewedMonth={viewedMonth}
+        viewedMonth={data.month}
         todayDate={data.todayDate}
         onTogglePacingMode={handleTogglePacingMode}
       />
 
       <AuraCalendar
-        month={viewedMonth}
+        month={data.month}
         todayDate={data.todayDate}
         days={data.days}
-        trackedSeconds={
-          data.trackedSeconds + (isViewingCurrentMonth ? activeDeltaSinceFetch : 0)
-        }
+        trackedSeconds={data.trackedSeconds}
         onChangeMonth={handleChangeMonth}
-        onSelectDay={(date) => setSelectedDay(date)}
+        onSelectDay={(date) => { if (!needsSync) setSelectedDay(date); }}
       />
 
       {selectedDay && (
@@ -294,7 +361,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
           summary={data.days[selectedDay] ?? null}
           timezone={data.campus.timezone}
           onClose={() => setSelectedDay(null)}
-          onMutate={() => refreshDashboard(viewedMonth)}
+          onMutate={async () => { await refreshDashboard(); }}
         />
       )}
 
@@ -302,15 +369,15 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
         <SettingsDrawer
           settings={data.settings}
           onClose={() => setShowSettings(false)}
-          onSaved={() => refreshDashboard(viewedMonth)}
+          onSaved={async () => { await refreshDashboard(); }}
         />
       )}
 
       <UndoToast
-        visible={showUndoToast}
-        busy={undoBusy}
+        visible={undoToken !== null}
+        busy={undoBusy || needsSync || busyAction !== null}
         onUndo={handleUndoClockOut}
-        onDismiss={() => setShowUndoToast(false)}
+        onDismiss={() => setUndoToken(null)}
       />
     </div>
   );
