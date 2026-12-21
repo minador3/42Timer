@@ -30,9 +30,11 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
   const [showSettings, setShowSettings] = useState(false);
   const [undoToken, setUndoToken] = useState<string | null>(null);
   const [needsSync, setNeedsSync] = useState(false);
+  const [syncNeedsAttention, setSyncNeedsAttention] = useState(false);
   const [undoBusy, setUndoBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const syncNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quotaCelebratedRef = useRef<boolean>(false);
   const serverOffsetRef = useRef<number>(
@@ -70,6 +72,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
       serverOffsetRef.current = new Date(next.serverNow).getTime() - Date.now();
       setData(next);
       setNeedsSync(false);
+      setSyncNeedsAttention(false);
       setNowMs(Date.now() + serverOffsetRef.current);
       return true;
     },
@@ -100,6 +103,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
   useEffect(() => {
     return () => {
       dashboardRequest.current++;
+      if (syncNoticeTimer.current !== null) clearTimeout(syncNoticeTimer.current);
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     };
   }, [refreshDashboard]);
@@ -146,15 +150,38 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
     setActionError(body?.error || fallback);
   }
 
-  async function reconcileTimer() {
+  async function reconcileTimer(uncertain = false) {
     setNeedsSync(true);
+    if (uncertain) {
+      setSyncNeedsAttention(true);
+    } else {
+      syncNoticeTimer.current = setTimeout(() => setSyncNeedsAttention(true), 2000);
+    }
+
     try {
       const synced = await refreshDashboard();
       if (synced) setActionError(null);
+      else setSyncNeedsAttention(true);
       return synced;
     } catch {
+      setSyncNeedsAttention(true);
       setActionError('Could not refresh the timer. Check your connection and retry sync.');
       return false;
+    } finally {
+      if (syncNoticeTimer.current !== null) clearTimeout(syncNoticeTimer.current);
+      syncNoticeTimer.current = null;
+    }
+  }
+
+  async function retrySync() {
+    if (actionPending.current) return;
+    actionPending.current = true;
+    setBusyAction('sync');
+    try {
+      await reconcileTimer(true);
+    } finally {
+      actionPending.current = false;
+      setBusyAction(null);
     }
   }
 
@@ -178,7 +205,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) {
-        if (res.status === 409 || res.status >= 500) await reconcileTimer();
+        if (res.status === 409 || res.status >= 500) await reconcileTimer(true);
         await reportFailure(res, failureMessage);
         return;
       }
@@ -191,7 +218,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
       const synced = await reconcileTimer();
       if (synced && receipt) triggerUndoWindow(receipt);
     } catch {
-      const synced = await reconcileTimer();
+      const synced = await reconcileTimer(true);
       setActionError(synced
         ? 'The response was interrupted. Check the refreshed timer before retrying.'
         : 'Session change unconfirmed. Retry sync to continue.');
@@ -226,7 +253,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) {
-        if (res.status === 409 || res.status >= 500) await reconcileTimer();
+        if (res.status === 409 || res.status >= 500) await reconcileTimer(true);
         await reportFailure(res, 'Could not undo clock-out. Please try again.');
         return;
       }
@@ -235,7 +262,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
       playAuraChime('clock_in', data.settings.sound_enabled);
       await reconcileTimer();
     } catch {
-      await reconcileTimer();
+      await reconcileTimer(true);
       setActionError('Undo response interrupted. Check the timer before taking another action.');
     } finally {
       actionPending.current = false;
@@ -289,6 +316,8 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
     window.location.href = '/';
   }
 
+  const showSyncWarning = needsSync && syncNeedsAttention;
+
   return (
     <div className="timer-dashboard relative lg:grid lg:grid-cols-12 lg:items-start lg:gap-[clamp(12px,2.2dvh,24px)]">
       <TopHeader
@@ -299,14 +328,14 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
         onLogout={handleLogout}
       />
 
-      {(actionError || needsSync) && (
+      {(actionError || showSyncWarning) && (
         <div
           role="alert"
           className="fixed left-1/2 top-4 z-50 flex w-[calc(100%-2rem)] max-w-[428px] -translate-x-1/2 items-start justify-between gap-3 rounded-2xl border border-[#FF6B2C]/40 bg-[#FFF1E8]/95 px-4 py-3 text-xs leading-relaxed text-[#18181B] shadow-xl backdrop-blur-[3px]"
         >
           <span>{actionError || 'Syncing the timer before another action.'}</span>
-          {needsSync && (
-            <button type="button" disabled={Boolean(busyAction || undoBusy)} onClick={() => void reconcileTimer()} className="shrink-0 font-semibold underline">
+          {showSyncWarning && (
+            <button type="button" disabled={Boolean(busyAction || undoBusy)} onClick={retrySync} className="shrink-0 font-semibold underline">
               Retry sync
             </button>
           )}
