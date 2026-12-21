@@ -34,6 +34,8 @@ export function DayDetailSheet({
   const [startTime, setStartTime] = useState('09:00');
   const [endDate, setEndDate] = useState(date);
   const [endTime, setEndTime] = useState('17:00');
+  const [durationHours, setDurationHours] = useState('6');
+  const [durationMode, setDurationMode] = useState<'duration' | 'times'>('times');
   const [isActiveEdit, setIsActiveEdit] = useState(false);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -49,6 +51,8 @@ export function DayDetailSheet({
     setStartTime('10:00');
     setEndDate(date);
     setEndTime('16:00');
+    setDurationHours('6');
+    setDurationMode('times');
     setIsActiveEdit(false);
     setNote('');
     setError(null);
@@ -72,6 +76,67 @@ export function DayDetailSheet({
     setEditingInterval(interval);
     setMode('edit');
     setError(null);
+  }
+
+  function syncDurationFromTimes(sd: string, st: string, ed: string, et: string) {
+    if (mode !== 'add') return;
+    try {
+      const startMs = Date.parse(localDateTimeToUtcIso(sd, st, timezone));
+      const endMs = Date.parse(localDateTimeToUtcIso(ed, et, timezone));
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return;
+      setDurationHours(String(Math.round(((endMs - startMs) / 3600000) * 100) / 100));
+    } catch {
+      return;
+    }
+  }
+
+  function applyDuration(sd: string, st: string, value: string) {
+    const hours = Number(value);
+    if (!Number.isFinite(hours) || hours <= 0) return;
+    try {
+      const startMs = Date.parse(localDateTimeToUtcIso(sd, st, timezone));
+      if (!Number.isFinite(startMs)) return;
+      const endLocal = utcIsoToLocalInputs(
+        new Date(startMs + hours * 3600000).toISOString(),
+        timezone
+      );
+      setEndDate(endLocal.date);
+      setEndTime(endLocal.time);
+    } catch {
+      return;
+    }
+  }
+
+  function handleDurationChange(value: string) {
+    setDurationHours(value);
+    applyDuration(startDate, startTime, value);
+  }
+
+  function handleStartDateChange(value: string) {
+    setStartDate(value);
+    if (mode === 'add' && durationMode === 'duration') {
+      applyDuration(value, startTime, durationHours);
+    } else {
+      syncDurationFromTimes(value, startTime, endDate, endTime);
+    }
+  }
+
+  function handleStartTimeChange(value: string) {
+    setStartTime(value);
+    if (mode === 'add' && durationMode === 'duration') {
+      applyDuration(startDate, value, durationHours);
+    } else {
+      syncDurationFromTimes(startDate, value, endDate, endTime);
+    }
+  }
+
+  function selectDurationMode(next: 'duration' | 'times') {
+    setDurationMode(next);
+    if (next === 'duration') {
+      syncDurationFromTimes(startDate, startTime, endDate, endTime);
+    } else {
+      applyDuration(startDate, startTime, durationHours);
+    }
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -272,6 +337,31 @@ export function DayDetailSheet({
                 : 'Editing updates the underlying session interval (in campus timezone).'}
             </p>
 
+            {mode === 'add' && (
+              <div
+                className="grid grid-cols-2 gap-1 rounded-2xl border border-[#18181B]/10 bg-white/55 p-1"
+                role="group"
+                aria-label="How to enter the session length"
+              >
+                <button
+                  type="button"
+                  onClick={() => selectDurationMode('duration')}
+                  aria-pressed={durationMode === 'duration'}
+                  className={`rounded-xl px-3 py-2 text-xs font-medium transition ${durationMode === 'duration' ? 'bg-[#18181B] text-[#F5F0E6]' : 'text-[#6E6A63] hover:text-[#18181B]'}`}
+                >
+                  Amount of hours
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectDurationMode('times')}
+                  aria-pressed={durationMode === 'times'}
+                  className={`rounded-xl px-3 py-2 text-xs font-medium transition ${durationMode === 'times' ? 'bg-[#18181B] text-[#F5F0E6]' : 'text-[#6E6A63] hover:text-[#18181B]'}`}
+                >
+                  Time range
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="micro-label mb-1 block text-[9px] text-[#6E6A63]">
@@ -280,7 +370,7 @@ export function DayDetailSheet({
                 <input
                   type="date"
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(e) => handleStartDateChange(e.target.value)}
                   required
                   className="w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
                 />
@@ -292,14 +382,14 @@ export function DayDetailSheet({
                 <input
                   type="time"
                   value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
+                  onChange={(e) => handleStartTimeChange(e.target.value)}
                   required
                   className="w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
                 />
               </div>
             </div>
 
-            {!isActiveEdit && (
+            {(mode === 'add' ? durationMode === 'times' : !isActiveEdit) && (
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="micro-label mb-1 block text-[9px] text-[#6E6A63]">
@@ -308,7 +398,7 @@ export function DayDetailSheet({
                   <input
                     type="date"
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
+                    onChange={(e) => { setEndDate(e.target.value); syncDurationFromTimes(startDate, startTime, e.target.value, endTime); }}
                     required
                     className="w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
                   />
@@ -320,11 +410,38 @@ export function DayDetailSheet({
                   <input
                     type="time"
                     value={endTime}
-                    onChange={(e) => setEndTime(e.target.value)}
+                    onChange={(e) => { setEndTime(e.target.value); syncDurationFromTimes(startDate, startTime, endDate, e.target.value); }}
                     required
                     className="w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
                   />
                 </div>
+              </div>
+            )}
+
+            {mode === 'add' && durationMode === 'duration' && (
+              <div>
+                <label className="micro-label mb-1 block text-[9px] text-[#6E6A63]">
+                  AMOUNT OF HOURS
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  max="744"
+                  inputMode="decimal"
+                  value={durationHours}
+                  onChange={(e) => handleDurationChange(e.target.value)}
+                  placeholder="e.g. 2.5"
+                  className="tabular-nums w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
+                />
+                <p className="mt-1 text-[11px] text-[#6E6A63]">
+                  The end time is calculated from the start above.
+                  {endDate && endTime ? (
+                    <span className="tabular-nums font-medium text-[#18181B]">
+                      {' '}Ends {endDate} at {endTime}.
+                    </span>
+                  ) : null}
+                </p>
               </div>
             )}
 
