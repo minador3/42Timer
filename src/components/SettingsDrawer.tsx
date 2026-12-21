@@ -31,12 +31,21 @@ export function SettingsDrawer({
     setError(null);
 
     try {
+      const parseHours = (value: string) => Number(value.trim().replace(',', '.'));
+      const parsedTarget = parseHours(targetHours);
+      const parsedBuffer = parseHours(safeBufferHours);
+      if (
+        !Number.isFinite(parsedTarget) || parsedTarget < 1 || parsedTarget > 744 ||
+        !Number.isFinite(parsedBuffer) || parsedBuffer < 1 || parsedBuffer > 744
+      ) {
+        throw new Error('Enter monthly target and safe buffer between 1 and 744 hours.');
+      }
       const res = await fetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          monthly_target_hours: Number(targetHours),
-          safe_buffer_hours: Number(safeBufferHours),
+          monthly_target_hours: parsedTarget,
+          safe_buffer_hours: parsedBuffer,
           use_safe_buffer: useSafeBuffer,
         }),
       });
@@ -99,12 +108,10 @@ export function SettingsDrawer({
                   MONTHLY TARGET (H)
                 </label>
                 <input
-                  type="number"
-                  step="0.5"
-                  min={1}
-                  max={744}
+                  type="text"
+                  inputMode="decimal"
                   value={targetHours}
-                  onChange={(e) => setTargetHours(e.target.value)}
+                  onChange={(e) => setTargetHours(e.target.value.replace(',', '.'))}
                   className="tabular-nums w-full rounded-xl border border-[#18181B]/12 bg-white/85 px-3 py-2 text-xs font-medium text-[#18181B]"
                 />
               </div>
@@ -113,12 +120,10 @@ export function SettingsDrawer({
                   SAFE BUFFER (H)
                 </label>
                 <input
-                  type="number"
-                  step="0.5"
-                  min={1}
-                  max={744}
+                  type="text"
+                  inputMode="decimal"
                   value={safeBufferHours}
-                  onChange={(e) => setSafeBufferHours(e.target.value)}
+                  onChange={(e) => setSafeBufferHours(e.target.value.replace(',', '.'))}
                   className="tabular-nums w-full rounded-xl border border-[#18181B]/12 bg-white/85 px-3 py-2 text-xs font-medium text-[#18181B]"
                 />
               </div>

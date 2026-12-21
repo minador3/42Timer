@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { DaySummary, SlicedInterval } from '@/types';
 import {
   formatClockTime,
@@ -37,6 +37,10 @@ export function DayDetailSheet({
   const [durationHours, setDurationHours] = useState('6');
   const [durationMode, setDurationMode] = useState<'duration' | 'times'>('times');
   const [isActiveEdit, setIsActiveEdit] = useState(false);
+  const [isSlicedEdit, setIsSlicedEdit] = useState(false);
+  const [durationError, setDurationError] = useState<string | null>(null);
+  const [confirmingOverlap, setConfirmingOverlap] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +57,10 @@ export function DayDetailSheet({
     setEndTime('16:00');
     setDurationHours('6');
     setDurationMode('times');
+    setIsSlicedEdit(false);
+    setDurationError(null);
+    setConfirmingOverlap(false);
+    setPendingDeleteId(null);
     setIsActiveEdit(false);
     setNote('');
     setError(null);
@@ -73,24 +81,45 @@ export function DayDetailSheet({
       setIsActiveEdit(true);
     }
     setNote(interval.note ?? '');
+    setIsSlicedEdit(
+      interval.slice_start !== interval.original_start ||
+        (interval.original_end !== null && interval.slice_end !== interval.original_end)
+    );
+    setDurationError(null);
+    setConfirmingOverlap(false);
     setEditingInterval(interval);
     setMode('edit');
     setError(null);
   }
 
+  function parseDurationHours(raw: string): { hours: number } | { error: string } {
+    const normalized = raw.trim().replace(',', '.');
+    if (!/^\d+(\.\d)?$/.test(normalized)) {
+      return { error: 'Enter an amount with at most one decimal place (e.g. 3 or 3.7).' };
+    }
+    const hours = Number(normalized);
+    if (hours <= 0) return { error: 'Amount of hours must be greater than 0.' };
+    if (hours > 24) {
+      return { error: 'Amount of hours cannot exceed 24. Use Time range for multi-day sessions.' };
+    }
+    return { hours };
+  }
+
   function syncDurationFromTimes(sd: string, st: string, ed: string, et: string) {
     if (mode !== 'add') return;
+    setConfirmingOverlap(false);
     try {
       const startMs = Date.parse(localDateTimeToUtcIso(sd, st, timezone));
       const endMs = Date.parse(localDateTimeToUtcIso(ed, et, timezone));
       if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return;
-      setDurationHours(String(Math.round(((endMs - startMs) / 3600000) * 100) / 100));
+      setDurationHours(String(Math.round(((endMs - startMs) / 3600000) * 10) / 10));
     } catch {
       return;
     }
   }
 
   function applyDuration(sd: string, st: string, value: string) {
+    setConfirmingOverlap(false);
     const hours = Number(value);
     if (!Number.isFinite(hours) || hours <= 0) return;
     try {
@@ -108,8 +137,12 @@ export function DayDetailSheet({
   }
 
   function handleDurationChange(value: string) {
-    setDurationHours(value);
-    applyDuration(startDate, startTime, value);
+    const normalized = value.replace(',', '.');
+    setDurationHours(normalized);
+    const parsed = parseDurationHours(normalized);
+    setDurationError('error' in parsed ? parsed.error : null);
+    if ('error' in parsed) return;
+    applyDuration(startDate, startTime, normalized);
   }
 
   function handleStartDateChange(value: string) {
@@ -132,24 +165,76 @@ export function DayDetailSheet({
 
   function selectDurationMode(next: 'duration' | 'times') {
     setDurationMode(next);
+    setConfirmingOverlap(false);
     if (next === 'duration') {
-      syncDurationFromTimes(startDate, startTime, endDate, endTime);
+      try {
+        const startMs = Date.parse(localDateTimeToUtcIso(startDate, startTime, timezone));
+        const endMs = Date.parse(localDateTimeToUtcIso(endDate, endTime, timezone));
+        if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return;
+        const snapped = String(Math.round(((endMs - startMs) / 3600000) * 10) / 10);
+        const parsed = parseDurationHours(snapped);
+        setDurationHours(snapped);
+        setDurationError('error' in parsed ? parsed.error : null);
+        applyDuration(startDate, startTime, snapped);
+      } catch {
+        return;
+      }
     } else {
       applyDuration(startDate, startTime, durationHours);
     }
   }
 
+  function overlapsExistingSession(startMs: number, endMs: number): boolean {
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return false;
+    return intervals.some((item) => {
+      const s = Date.parse(item.slice_start);
+      const e = Date.parse(item.slice_end);
+      return Number.isFinite(s) && Number.isFinite(e) && startMs < e && endMs > s;
+    });
+  }
+
+  const overlapsExisting = (() => {
+    if (mode !== 'add') return false;
+    try {
+      const s = Date.parse(localDateTimeToUtcIso(startDate, startTime, timezone));
+      const e = Date.parse(localDateTimeToUtcIso(endDate, endTime, timezone));
+      return overlapsExistingSession(s, e);
+    } catch {
+      return false;
+    }
+  })();
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    if (mode === 'add' && overlapsExisting && !confirmingOverlap) {
+      setConfirmingOverlap(true);
+      return;
+    }
     setSaving(true);
     setError(null);
 
     try {
       const clockInAt = localDateTimeToUtcIso(startDate, startTime, timezone);
-      const clockOutAt =
+      let clockOutAt =
         isActiveEdit || !endTime
           ? null
           : localDateTimeToUtcIso(endDate, endTime, timezone);
+
+      if (mode === 'add' && durationMode === 'duration') {
+        const parsed = parseDurationHours(durationHours);
+        if ('error' in parsed) {
+          setDurationError(parsed.error);
+          throw new Error(parsed.error);
+        }
+        const startMs = Date.parse(clockInAt);
+        clockOutAt = new Date(startMs + parsed.hours * 3600000).toISOString();
+      }
+
+      if (mode === 'add' && clockOutAt && Date.parse(clockOutAt) > Date.now()) {
+        throw new Error(
+          'A session cannot end in the future. Choose an earlier end time or a smaller amount of hours.'
+        );
+      }
 
       if (mode === 'add') {
         if (!clockOutAt) {
@@ -198,6 +283,7 @@ export function DayDetailSheet({
       });
       const body = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(body.error || 'Failed to delete session.');
+      setPendingDeleteId(null);
       await onMutate();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete session.');
@@ -306,12 +392,17 @@ export function DayDetailSheet({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDelete(item.session_id)}
-                          disabled={saving}
-                          aria-label="Delete session"
-                          className="flex h-8 w-8 items-center justify-center rounded-full border border-[#18181B]/10 bg-white/75 text-[#FF6B2C] hover:bg-white"
+                          onClick={() =>
+                            pendingDeleteId === item.session_id
+                              ? handleDelete(item.session_id)
+                              : setPendingDeleteId(item.session_id)
+                          }
+                          disabled={saving || item.is_active}
+                          title={item.is_active ? 'Active session cannot be deleted' : undefined}
+                          aria-label={pendingDeleteId === item.session_id ? 'Confirm delete session' : 'Delete session'}
+                          className={`flex h-8 w-8 items-center justify-center rounded-full border transition disabled:opacity-40 ${pendingDeleteId === item.session_id ? 'border-[#FF6B2C] bg-[#FF6B2C] text-white' : 'border-[#18181B]/10 bg-white/75 text-[#FF6B2C] hover:bg-white'}`}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          {pendingDeleteId === item.session_id ? <Check className="h-3.5 w-3.5" /> : <Trash2 className="h-3.5 w-3.5" />}
                         </button>
                       </div>
                     </div>
@@ -334,7 +425,9 @@ export function DayDetailSheet({
             <p className="text-xs text-[#6E6A63]">
               {mode === 'add'
                 ? 'Overlapping completed sessions merge automatically.'
-                : 'Editing updates the underlying session interval (in campus timezone).'}
+                : isSlicedEdit
+                  ? 'This session spans multiple days, so only the note can be changed here. Times belong to the full session.'
+                  : 'Editing updates the underlying session interval (in campus timezone).'}
             </p>
 
             {mode === 'add' && (
@@ -362,6 +455,7 @@ export function DayDetailSheet({
               </div>
             )}
 
+            {!isSlicedEdit && (
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="micro-label mb-1 block text-[9px] text-[#6E6A63]">
@@ -388,8 +482,9 @@ export function DayDetailSheet({
                 />
               </div>
             </div>
+            )}
 
-            {(mode === 'add' ? durationMode === 'times' : !isActiveEdit) && (
+            {(!isSlicedEdit && (mode === 'add' ? durationMode === 'times' : !isActiveEdit)) && (
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="micro-label mb-1 block text-[9px] text-[#6E6A63]">
@@ -424,15 +519,16 @@ export function DayDetailSheet({
                   AMOUNT OF HOURS
                 </label>
                 <input
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  max="744"
+                  type="text"
                   inputMode="decimal"
                   value={durationHours}
                   onChange={(e) => handleDurationChange(e.target.value)}
+                  onBlur={() => {
+                    const parsed = parseDurationHours(durationHours);
+                    setDurationError('error' in parsed ? parsed.error : null);
+                  }}
                   placeholder="e.g. 2.5"
-                  className="tabular-nums w-full rounded-xl border border-[#18181B]/12 bg-white/80 px-3 py-2 text-xs text-[#18181B]"
+                  className={`tabular-nums w-full rounded-xl border bg-white/80 px-3 py-2 text-xs text-[#18181B] ${durationError ? 'border-[#FF6B2C]/60' : 'border-[#18181B]/12'}`}
                 />
                 <p className="mt-1 text-[11px] text-[#6E6A63]">
                   The end time is calculated from the start above.
@@ -442,6 +538,9 @@ export function DayDetailSheet({
                     </span>
                   ) : null}
                 </p>
+                {durationError && (
+                  <p className="mt-1 text-[11px] font-medium text-[#9A3412]">{durationError}</p>
+                )}
               </div>
             )}
 
@@ -458,7 +557,13 @@ export function DayDetailSheet({
               />
             </div>
 
-            <div className="flex gap-2.5 pt-1">
+            {mode === 'add' && overlapsExisting && (
+              <div className="rounded-2xl border border-[#FF6B2C]/30 bg-[#FF6B2C]/10 px-3.5 py-2.5 text-xs leading-relaxed text-[#18181B]">
+                This overlaps an existing session on this day. Saving will merge them into one session.
+              </div>
+            )}
+
+            <div className="sticky bottom-0 flex gap-2.5 bg-[#F5F0E6]/95 pb-1 pt-2 backdrop-blur-[3px]">
               <button
                 type="button"
                 onClick={() => setMode('list')}
@@ -471,7 +576,13 @@ export function DayDetailSheet({
                 disabled={saving}
                 className="flex-1 rounded-2xl bg-[#18181B] px-4 py-3 text-xs font-medium text-[#F5F0E6] disabled:opacity-60"
               >
-                {saving ? 'Saving...' : 'Save Session'}
+                {saving
+                  ? 'Saving...'
+                  : mode === 'add' && overlapsExisting
+                    ? confirmingOverlap
+                      ? 'Tap again to merge & save'
+                      : 'Save — will merge'
+                    : 'Save Session'}
               </button>
             </div>
           </form>
