@@ -1,7 +1,7 @@
-import { QueryResult, QueryResultRow } from 'pg';
-import { ensureDbInitialized } from './init';
+import { randomUUID } from 'node:crypto';
+import { DateTime } from 'luxon';
 import { rawQuery, withTransaction } from './pool';
-import type { PoolClient } from 'pg';
+import type { PoolClient, QueryResult } from './pool';
 import type {
   Campus,
   CurrentCampusState,
@@ -14,25 +14,23 @@ import type {
   UserSettings,
 } from '@/types';
 
-export async function query<T extends QueryResultRow = QueryResultRow>(
+export async function query<T = Record<string, unknown>>(
   text: string,
   params?: unknown[]
 ): Promise<QueryResult<T>> {
-  await ensureDbInitialized();
   return rawQuery<T>(text, params);
 }
 
 export async function runTransaction<T>(
   fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {
-  await ensureDbInitialized();
   return withTransaction(fn);
 }
 
 export function isValidYearMonth(month: string): boolean {
   if (!/^\d{4}-\d{2}$/.test(month)) return false;
-  const [, mm] = month.split('-').map(Number);
-  return mm >= 1 && mm <= 12;
+  const [year, mm] = month.split('-').map(Number);
+  return year >= 1000 && mm >= 1 && mm <= 12;
 }
 
 export function getCurrentYearMonthInTz(timezone: string): string {
@@ -55,115 +53,90 @@ export function getTodayDateInTz(timezone: string): string {
   }).format(new Date());
 }
 
-const SLICED_MONTH_SQL = `
-WITH bounds AS (
-  SELECT
-    ($2::date)::timestamp AT TIME ZONE $3 AS month_start,
-    (($2::date + INTERVAL '1 month')::date)::timestamp AT TIME ZONE $3 AS month_end,
-    $3::text AS tz
-),
-user_sessions AS (
-  SELECT
-    s.id,
-    s.clock_in_at,
-    COALESCE(s.clock_out_at, NOW()) AS effective_end,
-    s.clock_out_at IS NULL AS is_active,
-    s.status,
-    s.trigger_in,
-    s.trigger_out,
-    s.is_edited,
-    s.note
-  FROM sessions s, bounds b
-  WHERE s.user_id = $1
-    AND s.clock_in_at < b.month_end
-    AND COALESCE(s.clock_out_at, NOW()) > b.month_start
-),
-clamped AS (
-  SELECT
-    id,
-    GREATEST(clock_in_at, b.month_start) AS seg_start,
-    LEAST(effective_end, b.month_end) AS seg_end,
-    clock_in_at AS original_start,
-    CASE WHEN is_active THEN NULL ELSE effective_end END AS original_end,
-    is_active,
-    status,
-    trigger_in,
-    trigger_out,
-    is_edited,
-    note,
-    b.tz
-  FROM user_sessions, bounds b
-  WHERE LEAST(effective_end, b.month_end) > GREATEST(clock_in_at, b.month_start)
-),
-sliced AS (
-  SELECT
-    c.id AS session_id,
-    day_local::date AS local_date,
-    GREATEST(c.seg_start, day_local AT TIME ZONE c.tz) AS slice_start,
-    LEAST(c.seg_end, (day_local + INTERVAL '1 day') AT TIME ZONE c.tz) AS slice_end,
-    c.original_start,
-    c.original_end,
-    c.is_active,
-    c.status,
-    c.trigger_in,
-    c.trigger_out,
-    c.is_edited,
-    c.note
-  FROM clamped c
-  CROSS JOIN LATERAL generate_series(
-    date_trunc('day', c.seg_start AT TIME ZONE c.tz),
-    date_trunc('day', (c.seg_end - INTERVAL '1 microsecond') AT TIME ZONE c.tz),
-    INTERVAL '1 day'
-  ) AS day_local
-)
-SELECT
-  session_id,
-  to_char(local_date, 'YYYY-MM-DD') AS date,
-  slice_start,
-  slice_end,
-  EXTRACT(EPOCH FROM (slice_end - slice_start))::double precision AS duration_seconds,
-  original_start,
-  original_end,
-  is_active,
-  status,
-  trigger_in,
-  trigger_out,
-  is_edited,
-  note
-FROM sliced
-WHERE slice_end > slice_start
-ORDER BY slice_start ASC;
-`;
+export function runUserTransaction<T>(userId: string, fn: (client: PoolClient) => Promise<T>) {
+  return runTransaction(async (client) => {
+    await client.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);
+    return fn(client);
+  });
+}
 
-export async function getMonthTrackedSeconds(
+export function ensureUserSettings(userId: string, client: PoolClient = { query }) {
+  return client.query(
+    `INSERT INTO user_settings (user_id, webhook_token) VALUES (?, ?)
+     ON DUPLICATE KEY UPDATE user_id = VALUES(user_id)`,
+    [userId, randomUUID()]
+  );
+}
+
+type Period = { start: Date; end: Date };
+
+function monthlyPeriod(yearMonth: string, timezone: string): Period {
+  const start = DateTime.fromISO(`${yearMonth}-01`, { zone: timezone }).startOf('month');
+  return { start: start.toJSDate(), end: start.plus({ months: 1 }).toJSDate() };
+}
+
+async function getPeriodSessions(
   userId: string,
-  yearMonth: string,
-  timezone: string,
-  client?: PoolClient
-): Promise<number> {
-  const monthStartDate = `${yearMonth}-01`;
-  const sql = `
-    WITH bounds AS (
-      SELECT
-        ($2::date)::timestamp AT TIME ZONE $3 AS month_start,
-        (($2::date + INTERVAL '1 month')::date)::timestamp AT TIME ZONE $3 AS month_end
-    )
-    SELECT COALESCE(SUM(
-      EXTRACT(EPOCH FROM (
-        LEAST(COALESCE(s.clock_out_at, NOW()), b.month_end) -
-        GREATEST(s.clock_in_at, b.month_start)
-      ))
-    ), 0)::double precision AS total_seconds
-    FROM sessions s, bounds b
-    WHERE s.user_id = $1
-      AND s.clock_in_at < b.month_end
-      AND COALESCE(s.clock_out_at, NOW()) > b.month_start
-      AND LEAST(COALESCE(s.clock_out_at, NOW()), b.month_end) > GREATEST(s.clock_in_at, b.month_start);
-  `;
-  const res = client
-    ? await client.query<{ total_seconds: number }>(sql, [userId, monthStartDate, timezone])
-    : await query<{ total_seconds: number }>(sql, [userId, monthStartDate, timezone]);
-  return Math.round(Number(res.rows[0]?.total_seconds ?? 0));
+  { start, end }: Period,
+  now: Date,
+  client: PoolClient = { query }
+): Promise<SessionRow[]> {
+  const result = await client.query<SessionRow>(
+    `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
+     FROM sessions
+     WHERE user_id = ? AND clock_in_at < ? AND COALESCE(clock_out_at, ?) > ?
+     ORDER BY clock_in_at`,
+    [userId, end, now, start]
+  );
+  return result.rows;
+}
+
+function clamp(row: SessionRow, period: Period, now: Date) {
+  return {
+    start: Math.max(+new Date(row.clock_in_at), +period.start),
+    end: Math.min(+(row.clock_out_at ? new Date(row.clock_out_at) : now), +period.end),
+  };
+}
+
+async function getPeriodTrackedSeconds(userId: string, period: Period, now: Date, client?: PoolClient) {
+  const rows = await getPeriodSessions(userId, period, now, client);
+  return Math.round(rows.reduce((seconds, row) => {
+    const { start, end } = clamp(row, period, now);
+    return seconds + Math.max(0, end - start) / 1000;
+  }, 0));
+}
+
+export function getMonthTrackedSeconds(userId: string, yearMonth: string, timezone: string, client?: PoolClient) {
+  return getPeriodTrackedSeconds(userId, monthlyPeriod(yearMonth, timezone), new Date(), client);
+}
+
+function sliceSessions(rows: SessionRow[], period: Period, timezone: string, now: Date): SlicedInterval[] {
+  const slices: SlicedInterval[] = [];
+  for (const row of rows) {
+    const { start, end } = clamp(row, period, now);
+    let cursor = start;
+    while (cursor < end) {
+      const day = DateTime.fromMillis(cursor, { zone: timezone }).startOf('day');
+      const boundary = Math.min(end, day.plus({ days: 1 }).startOf('day').toMillis());
+      slices.push({
+        session_id: row.id,
+        date: day.toISODate()!,
+        slice_start: new Date(cursor).toISOString(),
+        slice_end: new Date(boundary).toISOString(),
+        duration_seconds: (boundary - cursor) / 1000,
+        original_start: new Date(row.clock_in_at).toISOString(),
+        original_end: row.clock_out_at ? new Date(row.clock_out_at).toISOString() : null,
+        is_active: row.clock_out_at === null,
+        status: row.status,
+        trigger_in: row.trigger_in,
+        trigger_out: row.trigger_out,
+        is_edited: Boolean(row.is_edited),
+        note: row.note,
+      });
+      cursor = boundary;
+    }
+  }
+  return slices;
 }
 
 export async function getUserWithCampusAndSettings(userId: string): Promise<{
@@ -174,7 +147,7 @@ export async function getUserWithCampusAndSettings(userId: string): Promise<{
   const userRes = await query<User>(
     `SELECT id, intra_id, login, email, display_name, avatar_url, campus_id, created_at, last_login_at
      FROM users
-     WHERE id = $1`,
+     WHERE id = ?`,
     [userId]
   );
 
@@ -186,7 +159,7 @@ export async function getUserWithCampusAndSettings(userId: string): Promise<{
     const campusRes = await query<Campus>(
       `SELECT id, intra_campus_id, name, timezone, latitude, longitude, default_radius_m, default_wifi_ssid
        FROM campuses
-       WHERE id = $1`,
+       WHERE id = ?`,
       [user.campus_id]
     );
     campus = campusRes.rows[0];
@@ -202,13 +175,7 @@ export async function getUserWithCampusAndSettings(userId: string): Promise<{
     campus = defaultCampusRes.rows[0];
   }
 
-  // Ensure settings row always exists
-  await query(
-    `INSERT INTO user_settings (user_id)
-     VALUES ($1)
-     ON CONFLICT (user_id) DO NOTHING`,
-    [user.id]
-  );
+  await ensureUserSettings(user.id);
 
   const settingsRes = await query<{
     user_id: string;
@@ -224,7 +191,7 @@ export async function getUserWithCampusAndSettings(userId: string): Promise<{
     `SELECT user_id, monthly_target_hours, safe_buffer_hours, use_safe_buffer,
             pacing_mode, custom_wifi_ssid, custom_radius_m, webhook_token, sound_enabled
      FROM user_settings
-     WHERE user_id = $1`,
+     WHERE user_id = ?`,
     [user.id]
   );
 
@@ -232,7 +199,7 @@ export async function getUserWithCampusAndSettings(userId: string): Promise<{
 
   return {
     user,
-    campus,
+    campus: { ...campus, timezone: DateTime.local().setZone(campus.timezone).isValid ? campus.timezone : 'Asia/Dubai' },
     settings: {
       user_id: rawSettings.user_id,
       monthly_target_hours: Number(rawSettings.monthly_target_hours),
@@ -260,35 +227,35 @@ export async function getDashboardData(
     requestedMonth && isValidYearMonth(requestedMonth)
       ? requestedMonth
       : getCurrentYearMonthInTz(tz);
-  const monthStartDate = `${month}-01`;
+  const now = new Date();
+  const period = monthlyPeriod(month, tz);
 
-  const [slicedRes, latestRes, adjRes, serverNowRes] = await Promise.all([
-    query<SlicedInterval>(SLICED_MONTH_SQL, [user.id, monthStartDate, tz]),
+  const [sessions, latestRes, adjRes] = await Promise.all([
+    getPeriodSessions(user.id, period, now),
     query<SessionRow & { seconds_since_out: number | null }>(
       `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note,
               CASE WHEN clock_out_at IS NOT NULL
-                   THEN EXTRACT(EPOCH FROM (NOW() - clock_out_at))::double precision
+                   THEN TIMESTAMPDIFF(MICROSECOND, clock_out_at, UTC_TIMESTAMP(3)) / 1000000
                    ELSE NULL
               END AS seconds_since_out
        FROM sessions
-       WHERE user_id = $1
+       WHERE user_id = ?
        ORDER BY clock_in_at DESC
        LIMIT 1`,
       [user.id]
     ),
     query<MonthlyAdjustment>(
-      `SELECT id, user_id, year_month, delta_seconds, official_reported_seconds, note
+      `SELECT id, user_id, month_key AS \`year_month\`, delta_seconds, official_reported_seconds, note
        FROM monthly_adjustments
-       WHERE user_id = $1 AND year_month = $2`,
+       WHERE user_id = ? AND month_key = ?`,
       [user.id, month]
     ),
-    query<{ now: string }>(`SELECT NOW() AS now`),
   ]);
 
   const days: Record<string, DaySummary> = {};
   let trackedSeconds = 0;
 
-  for (const row of slicedRes.rows) {
+  for (const row of sliceSessions(sessions, period, tz, now)) {
     const dur = Math.max(0, Number(row.duration_seconds));
     trackedSeconds += dur;
 
@@ -330,7 +297,7 @@ export async function getDashboardData(
       status: latest.status,
       trigger_in: latest.trigger_in,
       trigger_out: latest.trigger_out,
-      is_edited: latest.is_edited,
+      is_edited: Boolean(latest.is_edited),
       note: latest.note,
     };
 
@@ -357,27 +324,11 @@ export async function getDashboardData(
   const todayDate = getTodayDateInTz(tz);
   let todaySeconds = days[todayDate]?.total_seconds ?? 0;
   if (!days[todayDate] && month !== getCurrentYearMonthInTz(tz)) {
-    // Also fetch today's total accurately even if user is browsing another month
-    const todayTotalRes = await query<{ total_seconds: number }>(
-      `WITH bounds AS (
-         SELECT
-           ($2::date)::timestamp AT TIME ZONE $3 AS day_start,
-           (($2::date + INTERVAL '1 day')::date)::timestamp AT TIME ZONE $3 AS day_end
-       )
-       SELECT COALESCE(SUM(
-         EXTRACT(EPOCH FROM (
-           LEAST(COALESCE(s.clock_out_at, NOW()), b.day_end) -
-           GREATEST(s.clock_in_at, b.day_start)
-         ))
-       ), 0)::double precision AS total_seconds
-       FROM sessions s, bounds b
-       WHERE s.user_id = $1
-         AND s.clock_in_at < b.day_end
-         AND COALESCE(s.clock_out_at, NOW()) > b.day_start
-         AND LEAST(COALESCE(s.clock_out_at, NOW()), b.day_end) > GREATEST(s.clock_in_at, b.day_start);`,
-      [user.id, todayDate, tz]
-    );
-    todaySeconds = Math.round(Number(todayTotalRes.rows[0]?.total_seconds ?? 0));
+    const day = DateTime.fromISO(todayDate, { zone: tz }).startOf('day');
+    todaySeconds = await getPeriodTrackedSeconds(user.id, {
+      start: day.toJSDate(),
+      end: day.plus({ days: 1 }).toJSDate(),
+    }, now);
   }
 
   return {
@@ -396,6 +347,6 @@ export async function getDashboardData(
     days,
     todayDate,
     todaySeconds,
-    serverNow: new Date(serverNowRes.rows[0].now).toISOString(),
+    serverNow: now.toISOString(),
   };
 }

@@ -31,7 +31,7 @@ export async function GET(request: Request) {
   response.cookies.set(OAUTH_STATE_COOKIE_NAME, state, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: isSecureRequest(request),
+    secure: isSecureRequest(),
     path: '/',
     maxAge: 600,
   });

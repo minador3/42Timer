@@ -9,14 +9,14 @@ const UUID_REGEX =
 
 export async function PATCH(
   request: Request,
-  context: { params: { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
   const auth = await getAuthenticatedSession();
   if (!auth) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const sessionId = context.params.id;
+  const sessionId = (await context.params).id;
   if (!UUID_REGEX.test(sessionId)) {
     return NextResponse.json({ error: 'Invalid session ID.' }, { status: 400 });
   }
@@ -38,22 +38,22 @@ export async function PATCH(
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
     return NextResponse.json(result.data, { status: result.status });
-  } catch (error) {
-    console.error('[42 Aura] session update failed:', error);
+  } catch {
+    console.error('[42 Aura] session update failed:');
     return NextResponse.json({ error: 'Failed to update session.' }, { status: 500 });
   }
 }
 
 export async function DELETE(
   _request: Request,
-  context: { params: { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
   const auth = await getAuthenticatedSession();
   if (!auth) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const sessionId = context.params.id;
+  const sessionId = (await context.params).id;
   if (!UUID_REGEX.test(sessionId)) {
     return NextResponse.json({ error: 'Invalid session ID.' }, { status: 400 });
   }
@@ -64,8 +64,8 @@ export async function DELETE(
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
     return NextResponse.json(result.data, { status: result.status });
-  } catch (error) {
-    console.error('[42 Aura] session delete failed:', error);
+  } catch {
+    console.error('[42 Aura] session delete failed:');
     return NextResponse.json({ error: 'Failed to delete session.' }, { status: 500 });
   }
 }

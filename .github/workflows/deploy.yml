@@ -1,6 +1,8 @@
 name: 42Timer release
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -13,9 +15,23 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_APP_URL: https://42timer.pagik.eu
+    services:
+      mariadb:
+        image: mariadb:11.4.14
+        env:
+          MARIADB_ROOT_PASSWORD: ci-root-password
+          MARIADB_DATABASE: 42timer_test
+          MARIADB_USER: timer_ci
+          MARIADB_PASSWORD: ci-only-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=3s --health-retries=20
     steps:
       - uses: actions/checkout@v5
         with:
@@ -26,13 +42,23 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npm run build
-      - name: Package release
+      - run: npm run typecheck
+      - run: npm test
+      - name: Migrate and test MariaDB
+        env:
+          DATABASE_URL: mysql://timer_ci:ci-only-password@127.0.0.1:3306/42timer_test
         run: |
-          cp -a public .next/standalone/public
-          cp -a .next/static .next/standalone/.next/static
-          tar -C .next/standalone -czf 42timer.tar.gz .
-          sha256sum 42timer.tar.gz > 42timer.tar.gz.sha256
+          npm run db:migrate
+          npm run db:migrate
+          npm run test:db
+      - run: npm run build
+      - run: bash scripts/package-release.sh "$GITHUB_SHA"
+      - name: Test the packaged application
+        env:
+          DATABASE_URL: mysql://timer_ci:ci-only-password@127.0.0.1:3306/42timer_test
+        run: |
+          node .next/standalone/scripts/migrate.mjs
+          npm run test:standalone
       - uses: actions/upload-artifact@v4
         with:
           name: zone-release
@@ -41,6 +67,7 @@ jobs:
             42timer.tar.gz.sha256
 
   publish:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -49,14 +76,24 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: zone-release
-      - name: Publish the build for this commit
+      - name: Publish the immutable build for this commit
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: zone-${{ github.sha }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" --json isImmutable --jq '.isImmutable' 2>/dev/null | grep -qx true; then
             exit 0
           fi
-          gh release create "$TAG" 42timer.tar.gz 42timer.tar.gz.sha256 \
-            --target "$GITHUB_SHA" --title "$TAG" --notes "Zone deployment build" --latest=false
+          if gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx true; then
+            gh release upload "$TAG" 42timer.tar.gz 42timer.tar.gz.sha256 --clobber
+          else
+            gh release create "$TAG" 42timer.tar.gz 42timer.tar.gz.sha256 \
+              --draft --target "$GITHUB_SHA" --title "$TAG" --notes "Zone deployment build" --latest=false
+          fi
+          gh release edit "$TAG" --draft=false --latest=false
+          if ! gh release view "$TAG" --json isImmutable --jq '.isImmutable' | grep -qx true; then
+            gh release edit "$TAG" --draft
+            echo "Enable immutable releases in the repository settings, then rerun publication." >&2
+            exit 1
+          fi

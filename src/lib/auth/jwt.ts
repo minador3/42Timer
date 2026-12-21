@@ -9,7 +9,11 @@ export interface SessionJwtPayload {
 const DEFAULT_DEV_SECRET = '42-aura-local-dev-secret-change-me-in-production';
 
 function getJwtSecret(): Uint8Array {
-  const secret = process.env.SESSION_SECRET || DEFAULT_DEV_SECRET;
+  const configured = process.env.SESSION_SECRET;
+  if (process.env.NODE_ENV === 'production' && (!configured || configured.length < 32 || configured === DEFAULT_DEV_SECRET)) {
+    throw new Error('A strong SESSION_SECRET is required.');
+  }
+  const secret = configured || DEFAULT_DEV_SECRET;
   return new TextEncoder().encode(secret);
 }
 

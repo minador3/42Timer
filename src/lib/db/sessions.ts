@@ -1,4 +1,6 @@
-import { runTransaction } from './queries';
+import { randomUUID } from 'node:crypto';
+import type { PoolClient } from './pool';
+import { runUserTransaction } from './queries';
 import type { SessionRow } from '@/types';
 
 export interface ServiceResult<T> {
@@ -11,9 +13,15 @@ export interface ServiceResult<T> {
 function normalizeSession(row: SessionRow): SessionRow {
   return {
     ...row,
+    is_edited: Boolean(row.is_edited),
     clock_in_at: new Date(row.clock_in_at).toISOString(),
     clock_out_at: row.clock_out_at ? new Date(row.clock_out_at).toISOString() : null,
   };
+}
+
+async function readSession(client: PoolClient, id: string): Promise<SessionRow> {
+  const result = await client.query<SessionRow>('SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note FROM sessions WHERE id = ?', [id]);
+  return normalizeSession(result.rows[0]);
 }
 
 export async function clockInUser(
@@ -21,13 +29,12 @@ export async function clockInUser(
   trigger: string = 'manual',
   note?: string | null
 ): Promise<ServiceResult<{ session: SessionRow; alreadyActive: boolean }>> {
-  return runTransaction(async (client) => {
+  return runUserTransaction(userId, async (client) => {
     const openRes = await client.query<SessionRow>(
       `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
        FROM sessions
-       WHERE user_id = $1 AND clock_out_at IS NULL
-       FOR UPDATE`,
-      [userId]
+       WHERE user_id = ? AND clock_out_at IS NULL
+       FOR UPDATE`, [userId]
     );
 
     if (openRes.rows[0]) {
@@ -42,31 +49,24 @@ export async function clockInUser(
     const latestRes = await client.query<{ clock_out_at: string | null }>(
       `SELECT clock_out_at
        FROM sessions
-       WHERE user_id = $1
+       WHERE user_id = ?
        ORDER BY clock_in_at DESC
        LIMIT 1
-       FOR UPDATE`,
-      [userId]
+       FOR UPDATE`, [userId]
     );
 
     const prevOut = latestRes.rows[0]?.clock_out_at ?? null;
-    const insertRes = await client.query<SessionRow>(
-      `INSERT INTO sessions (user_id, clock_in_at, status, trigger_in, note)
-       VALUES (
-         $1,
-         GREATEST(NOW(), COALESCE($2::timestamptz, '-infinity'::timestamptz) + INTERVAL '1 millisecond'),
-         'active',
-         $3,
-         $4
-       )
-       RETURNING id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note`,
-      [userId, prevOut, trigger, note ?? null]
+    const id = randomUUID();
+    await client.query(
+      `INSERT INTO sessions (id, user_id, clock_in_at, status, trigger_in, note)
+       VALUES (?, ?, GREATEST(UTC_TIMESTAMP(3), COALESCE(DATE_ADD(?, INTERVAL 1000 MICROSECOND), UTC_TIMESTAMP(3))), 'active', ?, ?)`,
+      [id, userId, prevOut, trigger, note ?? null]
     );
 
     return {
       ok: true,
       status: 200,
-      data: { session: normalizeSession(insertRes.rows[0]), alreadyActive: false },
+      data: { session: await readSession(client, id), alreadyActive: false },
     };
   });
 }
@@ -75,13 +75,12 @@ export async function stepOutBreakUser(
   userId: string,
   trigger: string = 'break'
 ): Promise<ServiceResult<{ session: SessionRow | null; alreadyOnBreak: boolean }>> {
-  return runTransaction(async (client) => {
+  return runUserTransaction(userId, async (client) => {
     const openRes = await client.query<SessionRow>(
       `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
        FROM sessions
-       WHERE user_id = $1 AND clock_out_at IS NULL
-       FOR UPDATE`,
-      [userId]
+       WHERE user_id = ? AND clock_out_at IS NULL
+       FOR UPDATE`, [userId]
     );
 
     const open = openRes.rows[0];
@@ -89,10 +88,9 @@ export async function stepOutBreakUser(
       const latestRes = await client.query<SessionRow>(
         `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
          FROM sessions
-         WHERE user_id = $1
+         WHERE user_id = ?
          ORDER BY clock_in_at DESC
-         LIMIT 1`,
-        [userId]
+         LIMIT 1`, [userId]
       );
       const latest = latestRes.rows[0];
       if (latest && latest.status === 'on_break') {
@@ -109,20 +107,17 @@ export async function stepOutBreakUser(
       };
     }
 
-    const updatedRes = await client.query<SessionRow>(
+    await client.query(
       `UPDATE sessions
-       SET clock_out_at = GREATEST(NOW(), clock_in_at + INTERVAL '1 millisecond'),
+       SET clock_out_at = GREATEST(UTC_TIMESTAMP(3), DATE_ADD(clock_in_at, INTERVAL 1000 MICROSECOND)),
            status = 'on_break',
-           trigger_out = $2
-       WHERE id = $1
-       RETURNING id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note`,
-      [open.id, trigger]
-    );
+           trigger_out = ?
+       WHERE id = ?`, [trigger, open.id]);
 
     return {
       ok: true,
       status: 200,
-      data: { session: normalizeSession(updatedRes.rows[0]), alreadyOnBreak: false },
+      data: { session: await readSession(client, open.id), alreadyOnBreak: false },
     };
   });
 }
@@ -131,31 +126,27 @@ export async function clockOutUser(
   userId: string,
   trigger: string = 'manual'
 ): Promise<ServiceResult<{ session: SessionRow | null; alreadyOffCampus: boolean }>> {
-  return runTransaction(async (client) => {
+  return runUserTransaction(userId, async (client) => {
     const openRes = await client.query<SessionRow>(
       `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
        FROM sessions
-       WHERE user_id = $1 AND clock_out_at IS NULL
-       FOR UPDATE`,
-      [userId]
+       WHERE user_id = ? AND clock_out_at IS NULL
+       FOR UPDATE`, [userId]
     );
 
     const open = openRes.rows[0];
     if (open) {
-      const updatedRes = await client.query<SessionRow>(
+      await client.query(
         `UPDATE sessions
-         SET clock_out_at = GREATEST(NOW(), clock_in_at + INTERVAL '1 millisecond'),
+         SET clock_out_at = GREATEST(UTC_TIMESTAMP(3), DATE_ADD(clock_in_at, INTERVAL 1000 MICROSECOND)),
              status = 'completed',
-             trigger_out = $2
-         WHERE id = $1
-         RETURNING id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note`,
-        [open.id, trigger]
-      );
+             trigger_out = ?
+         WHERE id = ?`, [trigger, open.id]);
 
       return {
         ok: true,
         status: 200,
-        data: { session: normalizeSession(updatedRes.rows[0]), alreadyOffCampus: false },
+        data: { session: await readSession(client, open.id), alreadyOffCampus: false },
       };
     }
 
@@ -163,27 +154,23 @@ export async function clockOutUser(
     const latestRes = await client.query<SessionRow>(
       `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
        FROM sessions
-       WHERE user_id = $1
+       WHERE user_id = ?
        ORDER BY clock_in_at DESC
        LIMIT 1
-       FOR UPDATE`,
-      [userId]
+       FOR UPDATE`, [userId]
     );
 
     const latest = latestRes.rows[0];
     if (latest && latest.status === 'on_break') {
-      const updatedRes = await client.query<SessionRow>(
+      await client.query(
         `UPDATE sessions
          SET status = 'completed',
-             trigger_out = COALESCE(NULLIF($2, 'manual'), trigger_out, $2)
-         WHERE id = $1
-         RETURNING id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note`,
-        [latest.id, trigger]
-      );
+             trigger_out = COALESCE(NULLIF(?, 'manual'), trigger_out, ?)
+         WHERE id = ?`, [trigger, trigger, latest.id]);
       return {
         ok: true,
         status: 200,
-        data: { session: normalizeSession(updatedRes.rows[0]), alreadyOffCampus: false },
+        data: { session: await readSession(client, latest.id), alreadyOffCampus: false },
       };
     }
 
@@ -198,10 +185,9 @@ export async function clockOutUser(
 export async function undoLastClockOut(
   userId: string
 ): Promise<ServiceResult<{ session: SessionRow }>> {
-  return runTransaction(async (client) => {
+  return runUserTransaction(userId, async (client) => {
     const openRes = await client.query<{ id: string }>(
-      `SELECT id FROM sessions WHERE user_id = $1 AND clock_out_at IS NULL FOR UPDATE`,
-      [userId]
+      `SELECT id FROM sessions WHERE user_id = ? AND clock_out_at IS NULL FOR UPDATE`, [userId]
     );
     if (openRes.rows[0]) {
       return { ok: false, status: 409, error: 'You are already clocked in.' };
@@ -209,13 +195,12 @@ export async function undoLastClockOut(
 
     const latestRes = await client.query<SessionRow & { age_seconds: number | null }>(
       `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note,
-              EXTRACT(EPOCH FROM (NOW() - clock_out_at))::double precision AS age_seconds
+              TIMESTAMPDIFF(MICROSECOND, clock_out_at, UTC_TIMESTAMP(3)) / 1000000 AS age_seconds
        FROM sessions
-       WHERE user_id = $1
+       WHERE user_id = ?
        ORDER BY clock_in_at DESC
        LIMIT 1
-       FOR UPDATE`,
-      [userId]
+       FOR UPDATE`, [userId]
     );
 
     const latest = latestRes.rows[0];
@@ -227,20 +212,17 @@ export async function undoLastClockOut(
       return { ok: false, status: 400, error: 'The 60-second undo window has expired.' };
     }
 
-    const reopenedRes = await client.query<SessionRow>(
+    await client.query(
       `UPDATE sessions
        SET clock_out_at = NULL,
            status = 'active',
            trigger_out = NULL
-       WHERE id = $1
-       RETURNING id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note`,
-      [latest.id]
-    );
+       WHERE id = ?`, [latest.id]);
 
     return {
       ok: true,
       status: 200,
-      data: { session: normalizeSession(reopenedRes.rows[0]) },
+      data: { session: await readSession(client, latest.id) },
     };
   });
 }
@@ -261,17 +243,15 @@ export async function createManualSession(
     return { ok: false, status: 400, error: 'Clock-out time must be after clock-in time.' };
   }
 
-  return runTransaction(async (client) => {
+  return runUserTransaction(userId, async (client) => {
     // Reject if overlapping an active live session
     const activeConflict = await client.query<SessionRow>(
       `SELECT id, clock_in_at
        FROM sessions
-       WHERE user_id = $1
+       WHERE user_id = ?
          AND clock_out_at IS NULL
-         AND tstzrange(clock_in_at, 'infinity'::timestamptz, '[)') &&
-             tstzrange($2::timestamptz, $3::timestamptz, '[)')
-       FOR UPDATE`,
-      [userId, startDate.toISOString(), endDate.toISOString()]
+         AND clock_in_at < ?
+       FOR UPDATE`, [userId, endDate]
     );
 
     if (activeConflict.rows[0]) {
@@ -286,12 +266,10 @@ export async function createManualSession(
     const overlapsRes = await client.query<SessionRow>(
       `SELECT id, clock_in_at, clock_out_at, note
        FROM sessions
-       WHERE user_id = $1
+       WHERE user_id = ?
          AND clock_out_at IS NOT NULL
-         AND tstzrange(clock_in_at, clock_out_at, '[)') &&
-             tstzrange($2::timestamptz, $3::timestamptz, '[)')
-       FOR UPDATE`,
-      [userId, startDate.toISOString(), endDate.toISOString()]
+         AND clock_in_at < ? AND clock_out_at > ?
+       FOR UPDATE`, [userId, endDate, startDate]
     );
 
     let mergedStart = startDate.getTime();
@@ -310,29 +288,23 @@ export async function createManualSession(
 
     if (overlapsRes.rows.length > 0) {
       const ids = overlapsRes.rows.map((r) => r.id);
-      await client.query(`DELETE FROM sessions WHERE user_id = $1 AND id = ANY($2::uuid[])`, [
+      await client.query(`DELETE FROM sessions WHERE user_id = ? AND id IN (${ids.map(() => '?').join(', ')})`, [
         userId,
-        ids,
+        ...ids,
       ]);
     }
 
-    const insertRes = await client.query<SessionRow>(
-      `INSERT INTO sessions (user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note)
-       VALUES ($1, $2, $3, 'completed', 'manual', 'manual', true, $4)
-       RETURNING id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note`,
-      [
-        userId,
-        new Date(mergedStart).toISOString(),
-        new Date(mergedEnd).toISOString(),
-        notes.length > 0 ? notes.join(' · ') : null,
-      ]
+    const id = randomUUID();
+    await client.query(
+      `INSERT INTO sessions (id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note)
+       VALUES (?, ?, ?, ?, 'completed', 'manual', 'manual', true, ?)`, [id, userId, new Date(mergedStart), new Date(mergedEnd), notes.length > 0 ? notes.join(' · ') : null]
     );
 
     return {
       ok: true,
       status: 201,
       data: {
-        session: normalizeSession(insertRes.rows[0]),
+        session: await readSession(client, id),
         mergedCount: overlapsRes.rows.length,
       },
     };
@@ -348,13 +320,12 @@ export async function updateSessionById(
     note?: string | null;
   }
 ): Promise<ServiceResult<{ session: SessionRow; mergedCount: number }>> {
-  return runTransaction(async (client) => {
+  return runUserTransaction(userId, async (client) => {
     const existingRes = await client.query<SessionRow>(
       `SELECT id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note
        FROM sessions
-       WHERE id = $1 AND user_id = $2
-       FOR UPDATE`,
-      [sessionId, userId]
+       WHERE id = ? AND user_id = ?
+       FOR UPDATE`, [sessionId, userId]
     );
 
     const existing = existingRes.rows[0];
@@ -394,12 +365,10 @@ export async function updateSessionById(
       const overlapRes = await client.query<{ id: string }>(
         `SELECT id
          FROM sessions
-         WHERE user_id = $1
-           AND id <> $2
-           AND tstzrange(clock_in_at, COALESCE(clock_out_at, 'infinity'::timestamptz), '[)') &&
-               tstzrange($3::timestamptz, 'infinity'::timestamptz, '[)')
-         LIMIT 1`,
-        [userId, sessionId, nextStart.toISOString()]
+         WHERE user_id = ?
+           AND id <> ?
+           AND (clock_out_at IS NULL OR clock_out_at > ?)
+         LIMIT 1`, [userId, sessionId, nextStart]
       );
 
       if (overlapRes.rows[0]) {
@@ -410,20 +379,20 @@ export async function updateSessionById(
         };
       }
 
-      const updatedRes = await client.query<SessionRow>(
+      await client.query(
         `UPDATE sessions
-         SET clock_in_at = $3,
+         SET clock_in_at = ?,
+             clock_out_at = NULL,
+             status = 'active',
+             trigger_out = NULL,
              is_edited = true,
-             note = $4
-         WHERE id = $1 AND user_id = $2
-         RETURNING id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note`,
-        [sessionId, userId, nextStart.toISOString(), nextNote]
-      );
+             note = ?
+         WHERE id = ? AND user_id = ?`, [nextStart, nextNote, sessionId, userId]);
 
       return {
         ok: true,
         status: 200,
-        data: { session: normalizeSession(updatedRes.rows[0]), mergedCount: 0 },
+        data: { session: await readSession(client, sessionId), mergedCount: 0 },
       };
     }
 
@@ -431,12 +400,10 @@ export async function updateSessionById(
     const activeConflict = await client.query<{ id: string }>(
       `SELECT id
        FROM sessions
-       WHERE user_id = $1
-         AND id <> $2
+       WHERE user_id = ?
+         AND id <> ?
          AND clock_out_at IS NULL
-         AND tstzrange(clock_in_at, 'infinity'::timestamptz, '[)') &&
-             tstzrange($3::timestamptz, $4::timestamptz, '[)')`,
-      [userId, sessionId, nextStart.toISOString(), nextOut.toISOString()]
+         AND clock_in_at < ?`, [userId, sessionId, nextOut]
     );
 
     if (activeConflict.rows[0]) {
@@ -451,13 +418,11 @@ export async function updateSessionById(
     const overlapsRes = await client.query<SessionRow>(
       `SELECT id, clock_in_at, clock_out_at, note
        FROM sessions
-       WHERE user_id = $1
-         AND id <> $2
+       WHERE user_id = ?
+         AND id <> ?
          AND clock_out_at IS NOT NULL
-         AND tstzrange(clock_in_at, clock_out_at, '[)') &&
-             tstzrange($3::timestamptz, $4::timestamptz, '[)')
-       FOR UPDATE`,
-      [userId, sessionId, nextStart.toISOString(), nextOut.toISOString()]
+         AND clock_in_at < ? AND clock_out_at > ?
+       FOR UPDATE`, [userId, sessionId, nextOut, nextStart]
     );
 
     let mergedStart = nextStart.getTime();
@@ -476,37 +441,27 @@ export async function updateSessionById(
 
     if (overlapsRes.rows.length > 0) {
       const ids = overlapsRes.rows.map((r) => r.id);
-      await client.query(`DELETE FROM sessions WHERE user_id = $1 AND id = ANY($2::uuid[])`, [
+      await client.query(`DELETE FROM sessions WHERE user_id = ? AND id IN (${ids.map(() => '?').join(', ')})`, [
         userId,
-        ids,
+        ...ids,
       ]);
     }
 
     const nextStatus = existing.status === 'active' ? 'completed' : existing.status;
-    const updatedRes = await client.query<SessionRow>(
+    await client.query(
       `UPDATE sessions
-       SET clock_in_at = $3,
-           clock_out_at = $4,
-           status = $5,
+       SET clock_in_at = ?,
+           clock_out_at = ?,
+           status = ?,
            is_edited = true,
-           note = $6
-       WHERE id = $1 AND user_id = $2
-       RETURNING id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note`,
-      [
-        sessionId,
-        userId,
-        new Date(mergedStart).toISOString(),
-        new Date(mergedEnd).toISOString(),
-        nextStatus,
-        notes.length > 0 ? notes.join(' · ') : null,
-      ]
-    );
+           note = ?
+       WHERE id = ? AND user_id = ?`, [new Date(mergedStart), new Date(mergedEnd), nextStatus, notes.length ? notes.join(' · ') : null, sessionId, userId]);
 
     return {
       ok: true,
       status: 200,
       data: {
-        session: normalizeSession(updatedRes.rows[0]),
+        session: await readSession(client, sessionId),
         mergedCount: overlapsRes.rows.length,
       },
     };
@@ -517,14 +472,13 @@ export async function deleteSessionById(
   userId: string,
   sessionId: string
 ): Promise<ServiceResult<{ deletedId: string }>> {
-  return runTransaction(async (client) => {
-    const res = await client.query<{ id: string }>(
-      `DELETE FROM sessions WHERE id = $1 AND user_id = $2 RETURNING id`,
-      [sessionId, userId]
+  return runUserTransaction(userId, async (client) => {
+    const res = await client.query(
+      `DELETE FROM sessions WHERE id = ? AND user_id = ?`, [sessionId, userId]
     );
-    if (!res.rows[0]) {
+    if (res.affectedRows === 0) {
       return { ok: false, status: 404, error: 'Session not found.' };
     }
-    return { ok: true, status: 200, data: { deletedId: res.rows[0].id } };
+    return { ok: true, status: 200, data: { deletedId: sessionId } };
   });
 }

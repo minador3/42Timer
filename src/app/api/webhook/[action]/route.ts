@@ -9,9 +9,9 @@ const UUID_REGEX =
 
 export async function POST(
   request: Request,
-  context: { params: { action: string } }
+  context: { params: Promise<{ action: string }> }
 ) {
-  const action = context.params.action?.toLowerCase();
+  const action = (await context.params).action?.toLowerCase();
   if (!action || !['arrive', 'break', 'leave'].includes(action)) {
     return NextResponse.json(
       { error: 'Invalid webhook action. Use arrive, break, or leave.' },
@@ -42,8 +42,8 @@ export async function POST(
 
   try {
     const userRes = await query<{ user_id: string }>(
-      `SELECT user_id FROM user_settings WHERE webhook_token = $1`,
-      [token]
+      `SELECT user_id FROM user_settings WHERE webhook_token = ?`,
+      [token.toLowerCase()]
     );
 
     const userId = userRes.rows[0]?.user_id;
@@ -78,8 +78,8 @@ export async function POST(
       { ok: true, action: 'leave', ...result.data },
       { status: 200 }
     );
-  } catch (error) {
-    console.error(`[42 Aura Webhook] ${action} failed:`, error);
+  } catch {
+    console.error(`[42 Aura Webhook] ${action} failed:`);
     return NextResponse.json(
       { error: 'Webhook execution failed.' },
       { status: 500 }

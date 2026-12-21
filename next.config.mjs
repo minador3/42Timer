@@ -1,9 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
-  experimental: {
-    instrumentationHook: true,
-  },
+  serverExternalPackages: ['mysql2'],
   images: {
     unoptimized: true,
     remotePatterns: [

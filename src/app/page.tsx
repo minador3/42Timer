@@ -6,11 +6,12 @@ import { LoginScreen } from '@/components/LoginScreen';
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage({
-  searchParams,
+  searchParams: params,
 }: {
-  searchParams?: { auth_error?: string };
+  searchParams: Promise<{ auth_error?: string }>;
 }) {
-  const devDemoEnabled = process.env.DEV_DEMO_LOGIN === 'true';
+  const searchParams = await params;
+  const devDemoEnabled = process.env.NODE_ENV !== 'production' && process.env.DEV_DEMO_LOGIN === 'true';
   const auth = await getAuthenticatedSession();
 
   if (!auth) {
@@ -25,8 +26,8 @@ export default async function HomePage({
   let initialData = null;
   try {
     initialData = await getDashboardData(auth.sub);
-  } catch (error) {
-    console.error('[42 Aura] Failed to load dashboard on SSR:', error);
+  } catch {
+    console.error('[42 Aura] Failed to load dashboard on SSR:');
   }
 
   if (!initialData) {

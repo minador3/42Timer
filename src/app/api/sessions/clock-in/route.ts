@@ -33,8 +33,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
     return NextResponse.json(result.data, { status: result.status });
-  } catch (error) {
-    console.error('[42 Aura] clock-in failed:', error);
+  } catch {
+    console.error('[42 Aura] clock-in failed:');
     return NextResponse.json({ error: 'Failed to clock in.' }, { status: 500 });
   }
 }
