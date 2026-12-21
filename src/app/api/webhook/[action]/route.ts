@@ -31,10 +31,18 @@ export async function POST(
   }
 
   let trigger = 'wifi_shortcut';
+  // Optional "at" (ISO 8601) for leave: lets agents report the moment they last
+  // saw the campus network (e.g. after the laptop slept). Clamped server-side to
+  // [clock_in_at, NOW()], so it can only shorten a session, never extend it.
+  let leaveAt: Date | null = null;
   try {
-    const body = (await request.json()) as { trigger?: string };
-    if (body.trigger && ['wifi_shortcut', 'geofence'].includes(body.trigger)) {
+    const body = (await request.json()) as { trigger?: string; at?: string };
+    if (body.trigger && ['wifi_shortcut', 'geofence', 'mac_agent'].includes(body.trigger)) {
       trigger = body.trigger;
+    }
+    if (typeof body.at === 'string') {
+      const parsed = new Date(body.at);
+      if (!Number.isNaN(parsed.getTime())) leaveAt = parsed;
     }
   } catch {
     // Empty body is valid for iPhone Shortcuts
@@ -73,7 +81,7 @@ export async function POST(
       );
     }
 
-    const result = await clockOutUser(userId, trigger);
+    const result = await clockOutUser(userId, trigger, leaveAt);
     return NextResponse.json(
       { ok: true, action: 'leave', ...result.data },
       { status: 200 }

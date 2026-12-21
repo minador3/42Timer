@@ -23,6 +23,7 @@ function formatTriggerBadge(trigger: string | null): string {
   if (!trigger) return 'Manual';
   if (trigger === 'wifi_shortcut') return 'Wi-Fi';
   if (trigger === 'geofence') return 'Geofence';
+  if (trigger === 'mac_agent') return 'Mac';
   if (trigger === 'break') return 'Break';
   return 'Manual';
 }

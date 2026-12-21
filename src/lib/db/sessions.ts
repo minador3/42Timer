@@ -129,7 +129,8 @@ export async function stepOutBreakUser(
 
 export async function clockOutUser(
   userId: string,
-  trigger: string = 'manual'
+  trigger: string = 'manual',
+  at: Date | null = null
 ): Promise<ServiceResult<{ session: SessionRow | null; alreadyOffCampus: boolean }>> {
   return runTransaction(async (client) => {
     const openRes = await client.query<SessionRow>(
@@ -144,12 +145,15 @@ export async function clockOutUser(
     if (open) {
       const updatedRes = await client.query<SessionRow>(
         `UPDATE sessions
-         SET clock_out_at = GREATEST(NOW(), clock_in_at + INTERVAL '1 millisecond'),
+         SET clock_out_at = GREATEST(
+               LEAST(COALESCE($3::timestamptz, NOW()), NOW()),
+               clock_in_at + INTERVAL '1 millisecond'
+             ),
              status = 'completed',
              trigger_out = $2
          WHERE id = $1
          RETURNING id, user_id, clock_in_at, clock_out_at, status, trigger_in, trigger_out, is_edited, note`,
-        [open.id, trigger]
+        [open.id, trigger, at ? at.toISOString() : null]
       );
 
       return {

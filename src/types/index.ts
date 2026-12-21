@@ -8,6 +8,7 @@ export type TriggerType =
   | 'manual'
   | 'geofence'
   | 'wifi_shortcut'
+  | 'mac_agent'
   | 'break'
   | 'system';
 

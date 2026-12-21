@@ -7,6 +7,7 @@ import { shiftYearMonth } from '@/lib/utils/time';
 import { AuraCalendar } from './AuraCalendar';
 import { DayDetailSheet } from './DayDetailSheet';
 import { HeroAuraCard } from './HeroAuraCard';
+import { LocationWarning } from './LocationWarning';
 import { QuotaCard } from './QuotaCard';
 import { SettingsDrawer } from './SettingsDrawer';
 import { TopHeader } from './TopHeader';
@@ -198,6 +199,8 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
         onOpenSettings={() => setShowSettings(true)}
         onLogout={handleLogout}
       />
+
+      <LocationWarning />
 
       <HeroAuraCard
         currentState={data.currentState}
