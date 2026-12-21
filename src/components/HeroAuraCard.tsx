@@ -180,6 +180,7 @@ export function HeroAuraCard({
           aria-busy={busyAction === 'clock_in' || busyAction === 'clock_out'}
           onPointerDown={(event) => {
             if (event.pointerType === 'touch' && !event.isPrimary) hold.cancel();
+            if (event.isPrimary) event.currentTarget.dataset.pointerFocus = '';
             if (busyAction || event.button !== 0 || !event.isPrimary) return;
             // WebKit can blur a focused button as the default mouse action.
             event.preventDefault();
@@ -201,6 +202,7 @@ export function HeroAuraCard({
           onKeyDown={(event) => {
             if (event.key === 'Escape') hold.cancel();
             if (event.key !== ' ' && event.key !== 'Enter') return;
+            delete event.currentTarget.dataset.pointerFocus;
             event.preventDefault();
             if (!event.repeat && !busyAction) hold.start(`key:${event.key}`, action);
           }}
@@ -209,9 +211,12 @@ export function HeroAuraCard({
             event.preventDefault();
             hold.cancel(`key:${event.key}`);
           }}
-          onBlur={() => hold.cancel()}
+          onBlur={(event) => {
+            delete event.currentTarget.dataset.pointerFocus;
+            hold.cancel();
+          }}
           onContextMenu={(event) => event.preventDefault()}
-          className="timer-dial relative mx-auto my-3 flex aspect-square w-[228px] max-w-full touch-none select-none items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E6A63] aria-disabled:cursor-wait lg:w-[clamp(180px,29dvh,272px)]"
+          className="timer-dial relative mx-auto my-3 flex aspect-square w-[228px] max-w-full touch-none select-none items-center justify-center rounded-full aria-disabled:cursor-wait lg:w-[clamp(180px,29dvh,272px)]"
         >
           <svg
             viewBox="0 0 240 240"

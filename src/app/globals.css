@@ -95,7 +95,14 @@ body {
 }
 
 .timer-dial {
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
+}
+
+.timer-dial:focus-visible:not([data-pointer-focus]) {
+  outline: 2px solid var(--ink-muted);
+  outline-offset: 2px;
 }
 
 .timer-hold-ring {
