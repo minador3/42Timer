@@ -2,15 +2,6 @@
 const nextConfig = {
   output: 'standalone',
   serverExternalPackages: ['mysql2'],
-  images: {
-    unoptimized: true,
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: 'cdn.intra.42.fr',
-      },
-    ],
-  },
   async headers() {
     return [
       {

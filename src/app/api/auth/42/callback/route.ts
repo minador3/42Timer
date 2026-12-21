@@ -28,13 +28,6 @@ interface IntraMeResponse {
   displayname?: string;
   first_name?: string;
   last_name?: string;
-  image?: {
-    link?: string;
-    versions?: {
-      medium?: string;
-      small?: string;
-    };
-  };
   campus?: IntraCampus[];
   campus_users?: IntraCampusUser[];
 }
@@ -114,12 +107,6 @@ export async function GET(request: Request) {
       [me.first_name, me.last_name].filter(Boolean).join(' ') ||
       me.login;
 
-    const avatarUrl =
-      me.image?.versions?.medium ||
-      me.image?.versions?.small ||
-      me.image?.link ||
-      null;
-
     const userRecord = await runTransaction(async (client) => {
       let campusRowId: number | null = null;
 
@@ -145,16 +132,16 @@ export async function GET(request: Request) {
       }
 
       await client.query(
-        `INSERT INTO users (intra_id, login, email, display_name, avatar_url, campus_id, last_login_at)
-         VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))
+        `INSERT INTO users (intra_id, login, email, display_name, campus_id, last_login_at)
+         VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(3))
          ON DUPLICATE KEY UPDATE id = id`,
-        [me.id, me.login, me.email ?? null, displayName, avatarUrl, campusRowId]
+        [me.id, me.login, me.email ?? null, displayName, campusRowId]
       );
       await client.query(
         `UPDATE users SET login = ?, email = ?, display_name = ?,
-         avatar_url = COALESCE(?, avatar_url), campus_id = COALESCE(?, campus_id),
+         campus_id = COALESCE(?, campus_id),
          last_login_at = UTC_TIMESTAMP(3) WHERE intra_id = ?`,
-        [me.login, me.email ?? null, displayName, avatarUrl, campusRowId, me.id]
+        [me.login, me.email ?? null, displayName, campusRowId, me.id]
       );
       const { rows: [user] } = await client.query<{ id: string; login: string; intra_id: number }>(
         'SELECT id, login, intra_id FROM users WHERE intra_id = ?', [me.id]

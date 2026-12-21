@@ -24,6 +24,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
     new Date(initialData.serverNow).getTime()
   );
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const actionPending = useRef(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showUndoToast, setShowUndoToast] = useState(false);
@@ -112,75 +113,57 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
     setActionError(body?.error || fallback);
   }
 
-  async function handleClockIn() {
-    setBusyAction('clock_in');
+  async function runSessionAction(
+    action: 'clock_in' | 'clock_out' | 'break',
+    endpoint: string,
+    trigger: string,
+    failureMessage: string
+  ) {
+    if (actionPending.current) return;
+    actionPending.current = true;
+    setBusyAction(action);
+    setActionError(null);
+
+    let saved = false;
     try {
-      const res = await fetch('/api/sessions/clock-in', {
+      const res = await fetch(`/api/sessions/${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trigger: 'manual' }),
+        body: JSON.stringify({ trigger }),
       });
       if (!res.ok) {
-        await reportFailure(res, 'Could not clock in. Please try again.');
+        await reportFailure(res, failureMessage);
         return;
       }
-      setActionError(null);
-      setShowUndoToast(false);
-      playAuraChime('clock_in', data.settings.sound_enabled);
+
+      saved = true;
+      if (action === 'clock_in') setShowUndoToast(false);
+      playAuraChime(action, data.settings.sound_enabled);
       await refreshDashboard();
+      if (action === 'clock_out') triggerUndoWindow();
     } catch {
-      setActionError('Network error — could not clock in. Please try again.');
+      setActionError(saved ? 'Session saved. Reload to update the timer.' : failureMessage);
     } finally {
+      actionPending.current = false;
       setBusyAction(null);
     }
   }
 
-  async function handleBreak() {
-    setBusyAction('break');
-    try {
-      const res = await fetch('/api/sessions/break', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trigger: 'break' }),
-      });
-      if (!res.ok) {
-        await reportFailure(res, 'Could not step out. Please try again.');
-        return;
-      }
-      setActionError(null);
-      playAuraChime('break', data.settings.sound_enabled);
-      await refreshDashboard();
-    } catch {
-      setActionError('Network error — could not step out. Please try again.');
-    } finally {
-      setBusyAction(null);
-    }
+  function handleClockIn() {
+    return runSessionAction('clock_in', 'clock-in', 'manual', 'Could not clock in. Try again.');
   }
 
-  async function handleClockOut() {
-    setBusyAction('clock_out');
-    try {
-      const res = await fetch('/api/sessions/clock-out', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trigger: 'manual' }),
-      });
-      if (!res.ok) {
-        await reportFailure(res, 'Could not clock out. Please try again.');
-        return;
-      }
-      setActionError(null);
-      playAuraChime('clock_out', data.settings.sound_enabled);
-      await refreshDashboard();
-      triggerUndoWindow();
-    } catch {
-      setActionError('Network error — could not clock out. Please try again.');
-    } finally {
-      setBusyAction(null);
-    }
+  function handleBreak() {
+    return runSessionAction('break', 'break', 'break', 'Could not step out. Try again.');
+  }
+
+  function handleClockOut() {
+    return runSessionAction('clock_out', 'clock-out', 'manual', 'Could not clock out. Try again.');
   }
 
   async function handleUndoClockOut() {
+    if (actionPending.current) return;
+    actionPending.current = true;
     setUndoBusy(true);
     try {
       const res = await fetch('/api/sessions/undo', { method: 'POST' });
@@ -196,6 +179,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
     } catch {
       setActionError('Network error — could not undo. Please try again.');
     } finally {
+      actionPending.current = false;
       setUndoBusy(false);
     }
   }
@@ -243,7 +227,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
   }
 
   return (
-    <div className="relative lg:grid lg:grid-cols-12 lg:items-start lg:gap-6">
+    <div className="timer-dashboard relative lg:grid lg:grid-cols-12 lg:items-start lg:gap-[clamp(12px,2.2dvh,24px)]">
       <TopHeader
         user={data.user}
         campus={data.campus}
@@ -277,7 +261,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
         quotaReached={quotaReached}
         campusName={data.campus.name}
         timezone={data.campus.timezone}
-        busyAction={busyAction}
+        busyAction={busyAction ?? (undoBusy ? 'undo' : null)}
         onClockIn={handleClockIn}
         onBreak={handleBreak}
         onClockOut={handleClockOut}

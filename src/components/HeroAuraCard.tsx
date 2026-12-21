@@ -1,6 +1,8 @@
 'use client';
 
-import { Coffee, LogIn, LogOut, Play, Sparkles } from 'lucide-react';
+import { Coffee, Play, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { createTimerHold, TIMER_HOLD_MS } from '@/lib/ui/timerHold';
 import type { CurrentCampusState, SessionRow } from '@/types';
 import {
   formatClockTime,
@@ -18,9 +20,9 @@ interface HeroAuraCardProps {
   campusName: string;
   timezone: string;
   busyAction: string | null;
-  onClockIn: () => void;
+  onClockIn: () => Promise<void>;
   onBreak: () => void;
-  onClockOut: () => void;
+  onClockOut: () => Promise<void>;
 }
 
 export function HeroAuraCard({
@@ -37,6 +39,27 @@ export function HeroAuraCard({
   onBreak,
   onClockOut,
 }: HeroAuraCardProps) {
+  const [holding, setHolding] = useState(false);
+  const [hold] = useState(() => createTimerHold(setHolding));
+  const clockOut = currentState !== 'off_campus';
+  const action = clockOut ? onClockOut : onClockIn;
+  const instruction = clockOut ? 'Hold to clock out' : 'Hold to clock in';
+
+  useEffect(() => {
+    const cancel = () => hold.cancel();
+    window.addEventListener('blur', cancel);
+    document.addEventListener('visibilitychange', cancel);
+    return () => {
+      cancel();
+      window.removeEventListener('blur', cancel);
+      document.removeEventListener('visibilitychange', cancel);
+    };
+  }, [hold]);
+
+  useEffect(() => {
+    hold.cancel();
+  }, [hold, busyAction, currentState]);
+
   let elapsedSeconds = 0;
   let currentSecMod = 0;
   let subline = `${campusName.toUpperCase()} · READY`;
@@ -109,18 +132,18 @@ export function HeroAuraCard({
   const totalDots = 60;
 
   return (
-    <section className="relative mb-5 lg:sticky lg:top-8 lg:col-span-5 lg:col-start-1 lg:row-start-2">
+    <section className="relative mb-5 lg:mb-0 lg:col-span-5 lg:col-start-1 lg:row-start-2">
       {/* Dynamic Diffused Aura Orbs behind Hero Card */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -inset-6 overflow-visible"
+        className="pointer-events-none absolute inset-x-0 -inset-y-6 overflow-visible lg:-inset-x-6"
       >
         <div
-          className="aura-orb-a absolute left-2 top-0 h-56 w-56 rounded-full opacity-70 blur-[48px] transition-all duration-1000"
+          className="aura-orb-a absolute left-4 top-0 h-56 w-56 rounded-full opacity-70 blur-[48px] transition-all duration-1000"
           style={{ background: orbColors.orbA }}
         />
         <div
-          className="aura-orb-b absolute bottom-0 right-2 h-56 w-56 rounded-full opacity-70 blur-[48px] transition-all duration-1000"
+          className="aura-orb-b absolute bottom-0 right-4 h-56 w-56 rounded-full opacity-70 blur-[48px] transition-all duration-1000"
           style={{ background: orbColors.orbB }}
         />
         <div
@@ -129,7 +152,7 @@ export function HeroAuraCard({
         />
       </div>
 
-      <div className="glass-card relative z-10 px-6 pb-6 pt-5 lg:px-7 lg:pb-7">
+      <div className="glass-card relative z-10 px-6 pb-6 pt-5 lg:px-7 lg:py-[clamp(14px,2.3dvh,24px)]">
         {/* Top Status Row */}
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-2 rounded-full border border-white/70 bg-white/55 px-3 py-1">
@@ -150,7 +173,42 @@ export function HeroAuraCard({
         </div>
 
         {/* Radial Dot-Matrix Dial + Timer */}
-        <div className="relative mx-auto my-4 flex h-[228px] w-[228px] items-center justify-center lg:h-[272px] lg:w-[272px]">
+        <button
+          type="button"
+          aria-label={instruction}
+          aria-disabled={busyAction !== null}
+          aria-busy={busyAction === 'clock_in' || busyAction === 'clock_out'}
+          onPointerDown={(event) => {
+            if (busyAction || event.button !== 0 || !event.isPrimary) return;
+            if (hold.start(`pointer:${event.pointerId}`, action)) {
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }
+          }}
+          onPointerMove={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            const x = (event.clientX - rect.left) / rect.width - 0.5;
+            const y = (event.clientY - rect.top) / rect.height - 0.5;
+            if (Math.hypot(x, y) > 0.5) hold.cancel(`pointer:${event.pointerId}`);
+          }}
+          onPointerUp={(event) => hold.cancel(`pointer:${event.pointerId}`)}
+          onPointerLeave={(event) => hold.cancel(`pointer:${event.pointerId}`)}
+          onPointerCancel={(event) => hold.cancel(`pointer:${event.pointerId}`)}
+          onLostPointerCapture={(event) => hold.cancel(`pointer:${event.pointerId}`)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') hold.cancel();
+            if (event.key !== ' ' && event.key !== 'Enter') return;
+            event.preventDefault();
+            if (!event.repeat && !busyAction) hold.start(`key:${event.key}`, action);
+          }}
+          onKeyUp={(event) => {
+            if (event.key !== ' ' && event.key !== 'Enter') return;
+            event.preventDefault();
+            hold.cancel(`key:${event.key}`);
+          }}
+          onBlur={() => hold.cancel()}
+          onContextMenu={(event) => event.preventDefault()}
+          className="timer-dial relative mx-auto my-3 flex aspect-square w-[228px] max-w-full touch-none select-none items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E6A63] aria-disabled:cursor-wait lg:w-[clamp(180px,29dvh,272px)]"
+        >
           <svg
             viewBox="0 0 240 240"
             className="pointer-events-none absolute inset-0 h-full w-full"
@@ -159,8 +217,8 @@ export function HeroAuraCard({
             {Array.from({ length: totalDots }).map((_, idx) => {
               const angle = (idx / totalDots) * Math.PI * 2 - Math.PI / 2;
               const radius = 104;
-              const cx = 120 + Math.cos(angle) * radius;
-              const cy = 120 + Math.sin(angle) * radius;
+              const cx = (120 + Math.cos(angle) * radius).toFixed(3);
+              const cy = (120 + Math.sin(angle) * radius).toFixed(3);
 
               const isHighlighted =
                 currentState === 'off_campus'
@@ -195,9 +253,26 @@ export function HeroAuraCard({
                 />
               );
             })}
+            <circle
+              className="timer-hold-ring"
+              data-holding={holding}
+              cx="120"
+              cy="120"
+              r="115"
+              pathLength="1"
+              fill="none"
+              stroke={clockOut ? '#FFCC33' : '#34D399'}
+              strokeWidth="4"
+              strokeDasharray="1"
+              transform="rotate(-90 120 120)"
+              style={{
+                strokeDashoffset: holding ? 0 : 1,
+                transitionDuration: holding ? `${TIMER_HOLD_MS}ms` : undefined,
+              }}
+            />
           </svg>
 
-          <div className="relative flex flex-col items-center text-center">
+          <span className="pointer-events-none relative flex max-w-[72%] flex-col items-center text-center">
             <span className="micro-label mb-1 text-[10px] text-[#6E6A63]">
               {currentState === 'on_break'
                 ? 'BREAK ELAPSED'
@@ -205,72 +280,42 @@ export function HeroAuraCard({
                   ? 'LIVE SESSION'
                   : 'READY TO LOG'}
             </span>
-            <div className="tabular-nums text-[40px] font-light leading-none tracking-tight text-[#18181B]">
+            <span className="tabular-nums text-[36px] font-light leading-none tracking-tight text-[#18181B] lg:text-[clamp(28px,5.4dvh,40px)]">
               {formatDurationHMS(elapsedSeconds)}
-            </div>
-            <span className="micro-label mt-2.5 max-w-[165px] text-[9px] leading-relaxed text-[#6E6A63] lg:max-w-none lg:whitespace-nowrap">
+            </span>
+            <span className="micro-label mt-2 text-[9px] leading-relaxed text-[#6E6A63]">
               {subline}
             </span>
-          </div>
-        </div>
+            <span role="status" className="micro-label mt-2 text-[9px] font-bold text-[#18181B]">
+              {busyAction === 'clock_in'
+                ? currentState === 'on_break' ? 'Resuming…' : 'Clocking in…'
+                : busyAction === 'clock_out' ? 'Clocking out…' : instruction}
+            </span>
+          </span>
+        </button>
 
-        {/* Action Buttons */}
-        {currentState === 'off_campus' && (
+        {currentState === 'clocked_in' && (
+          <button
+            type="button"
+            onClick={onBreak}
+            disabled={busyAction !== null}
+            className="mx-auto flex w-full max-w-[155px] items-center justify-center gap-2 rounded-2xl border border-[#18181B]/12 bg-white/70 px-4 py-3.5 text-sm font-medium text-[#18181B] transition hover:bg-white/90 active:scale-[0.99] disabled:opacity-60"
+          >
+            <Coffee className="h-4 w-4 text-[#FF6B2C]" />
+            <span>{busyAction === 'break' ? 'Pausing...' : 'Step Out'}</span>
+          </button>
+        )}
+
+        {currentState === 'on_break' && (
           <button
             type="button"
             onClick={onClockIn}
             disabled={busyAction !== null}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#18181B] px-5 py-3.5 text-sm font-medium text-[#F5F0E6] shadow-sm transition hover:bg-[#27272A] active:scale-[0.99] disabled:opacity-60 lg:mx-auto lg:max-w-[320px]"
+            className="mx-auto flex w-full max-w-[155px] items-center justify-center gap-2 rounded-2xl bg-[#18181B] px-4 py-3.5 text-sm font-medium text-[#F5F0E6] shadow-sm transition hover:bg-[#27272A] active:scale-[0.99] disabled:opacity-60"
           >
-            <LogIn className="h-4 w-4 text-[#34D399]" />
-            <span>{busyAction === 'clock_in' ? 'Clocking In...' : 'Clock In'}</span>
+            <Play className="h-4 w-4 text-[#34D399]" />
+            <span>{busyAction === 'clock_in' ? 'Resuming...' : 'Resume'}</span>
           </button>
-        )}
-
-        {currentState === 'clocked_in' && (
-          <div className="grid grid-cols-2 gap-2.5 lg:mx-auto lg:max-w-[320px]">
-            <button
-              type="button"
-              onClick={onBreak}
-              disabled={busyAction !== null}
-              className="flex items-center justify-center gap-2 rounded-2xl border border-[#18181B]/12 bg-white/70 px-4 py-3.5 text-sm font-medium text-[#18181B] transition hover:bg-white/90 active:scale-[0.99] disabled:opacity-60"
-            >
-              <Coffee className="h-4 w-4 text-[#FF6B2C]" />
-              <span>{busyAction === 'break' ? 'Pausing...' : 'Step Out'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClockOut}
-              disabled={busyAction !== null}
-              className="flex items-center justify-center gap-2 rounded-2xl bg-[#18181B] px-4 py-3.5 text-sm font-medium text-[#F5F0E6] shadow-sm transition hover:bg-[#27272A] active:scale-[0.99] disabled:opacity-60"
-            >
-              <LogOut className="h-4 w-4 text-[#FFCC33]" />
-              <span>{busyAction === 'clock_out' ? 'Closing...' : 'Clock Out'}</span>
-            </button>
-          </div>
-        )}
-
-        {currentState === 'on_break' && (
-          <div className="grid grid-cols-2 gap-2.5 lg:mx-auto lg:max-w-[320px]">
-            <button
-              type="button"
-              onClick={onClockIn}
-              disabled={busyAction !== null}
-              className="flex items-center justify-center gap-2 rounded-2xl bg-[#18181B] px-4 py-3.5 text-sm font-medium text-[#F5F0E6] shadow-sm transition hover:bg-[#27272A] active:scale-[0.99] disabled:opacity-60"
-            >
-              <Play className="h-4 w-4 text-[#34D399]" />
-              <span>{busyAction === 'clock_in' ? 'Resuming...' : 'Resume'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClockOut}
-              disabled={busyAction !== null}
-              className="flex items-center justify-center gap-2 rounded-2xl border border-[#18181B]/12 bg-white/70 px-4 py-3.5 text-sm font-medium text-[#18181B] transition hover:bg-white/90 active:scale-[0.99] disabled:opacity-60"
-            >
-              <LogOut className="h-4 w-4 text-[#6E6A63]" />
-              <span>{busyAction === 'clock_out' ? 'Closing...' : 'Clock Out'}</span>
-            </button>
-          </div>
         )}
       </div>
     </section>

@@ -112,7 +112,7 @@ export function AuraCalendar({
       <div className="grid grid-cols-7 gap-1.5">
         {cells.map((cell, idx) => {
           if (!cell.date || cell.dayNumber === null) {
-            return <div key={`empty-${idx}`} className="aspect-square lg:aspect-auto lg:h-[72px]" />;
+            return <div key={`empty-${idx}`} className="aspect-square lg:aspect-auto lg:h-[clamp(42px,8dvh,72px)]" />;
           }
 
           const summary = days[cell.date];
@@ -127,7 +127,7 @@ export function AuraCalendar({
               key={cell.date}
               type="button"
               onClick={() => onSelectDay(cell.date!)}
-              className={`group relative flex aspect-square flex-col items-center justify-center rounded-2xl border transition hover:scale-[1.03] active:scale-[0.97] lg:aspect-auto lg:h-[72px] ${
+              className={`group relative flex aspect-square flex-col items-center justify-center rounded-2xl border transition hover:scale-[1.03] active:scale-[0.97] lg:aspect-auto lg:h-[clamp(42px,8dvh,72px)] ${
                 isToday
                   ? 'border-[#18181B]/45 ring-1 ring-[#18181B]/20'
                   : 'border-white/60'

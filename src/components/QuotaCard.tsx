@@ -78,7 +78,7 @@ export function QuotaCard({
       : `${deltaHours > 0 ? '+' : ''}${deltaHours.toFixed(1)}h reception sync`;
 
   return (
-    <section className="glass-card mb-5 p-6 lg:mb-0 lg:col-span-5 lg:col-start-1 lg:row-start-3">
+    <section className="glass-card mb-5 p-6 lg:py-[clamp(14px,2.3dvh,24px)] lg:mb-0 lg:col-span-5 lg:col-start-1 lg:row-start-3">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="micro-label text-[10px] font-bold text-[#6E6A63]">
@@ -118,7 +118,7 @@ export function QuotaCard({
 
       {/* 50-Bar Vertical Tick Progress Meter */}
       <div
-        className="my-5 flex h-7 items-center justify-between gap-[2.5px]"
+        className="my-5 flex h-7 lg:my-[clamp(10px,2dvh,20px)] items-center justify-between gap-[2.5px]"
         role="progressbar"
         aria-valuenow={Math.round(loggedHours * 10) / 10}
         aria-valuemin={0}

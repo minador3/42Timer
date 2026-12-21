@@ -28,7 +28,6 @@ export interface User {
   login: string;
   email: string | null;
   display_name: string | null;
-  avatar_url: string | null;
   campus_id: number | null;
   created_at: string;
   last_login_at: string;

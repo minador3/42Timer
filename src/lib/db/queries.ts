@@ -145,7 +145,7 @@ export async function getUserWithCampusAndSettings(userId: string): Promise<{
   settings: UserSettings;
 } | null> {
   const userRes = await query<User>(
-    `SELECT id, intra_id, login, email, display_name, avatar_url, campus_id, created_at, last_login_at
+    `SELECT id, intra_id, login, email, display_name, campus_id, created_at, last_login_at
      FROM users
      WHERE id = ?`,
     [userId]

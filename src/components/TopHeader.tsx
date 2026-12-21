@@ -18,28 +18,15 @@ export function TopHeader({
   onLogout,
 }: TopHeaderProps) {
   const todayFormatted = formatHeaderDate(campus.timezone || 'Asia/Dubai');
-  const initials = (user.display_name || user.login).slice(0, 2).toUpperCase();
 
   return (
-    <header className="mb-4 flex items-center justify-between gap-2 lg:col-span-12 lg:row-start-1">
+    <header className="mb-4 flex items-center justify-between gap-2 lg:col-span-12 lg:row-start-1 lg:mb-0">
       <div className="min-w-0">
         <p className="micro-label text-[10px] font-bold text-[#6E6A63]">
           {todayFormatted}
         </p>
         <div className="mt-1 flex items-center gap-2">
-          <div className="glass-pill flex items-center gap-2 rounded-full py-1 pl-1 pr-2.5">
-            {user.avatar_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={user.avatar_url}
-                alt={user.login}
-                className="h-6 w-6 rounded-full object-cover"
-              />
-            ) : (
-              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-[#18181B] text-[10px] font-medium text-[#F5F0E6]">
-                {initials}
-              </div>
-            )}
+          <div className="glass-pill flex items-center gap-2 rounded-full px-2.5 py-1">
             <span className="max-w-[100px] truncate text-xs font-medium text-[#18181B]">
               {user.login}
             </span>

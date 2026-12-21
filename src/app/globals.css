@@ -93,3 +93,36 @@ body {
     transform: scaleX(0);
   }
 }
+
+.timer-dial {
+  -webkit-touch-callout: none;
+}
+
+.timer-hold-ring {
+  transition: stroke-dashoffset 180ms ease-out;
+}
+
+.timer-hold-ring[data-holding='true'] {
+  transition-timing-function: linear;
+}
+
+@media (min-width: 1024px) {
+  main:has(> .timer-dashboard) {
+    min-height: 100dvh;
+    padding-block: clamp(12px, 2.7dvh, 30px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timer-hold-ring {
+    transition-duration: 0ms !important;
+  }
+
+  .timer-hold-ring[data-holding='true'] {
+    stroke-dashoffset: 0.8 !important;
+  }
+
+  .timer-dashboard :is(.aura-orb-a, .aura-orb-b, .aura-orb-c) {
+    animation: none;
+  }
+}
