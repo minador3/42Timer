@@ -63,6 +63,8 @@ restore_previous() {
   switch_release "$release_dir/$previous_sha"
   pm2 restart "$process" 9>&- >/dev/null
   check_app "$previous_sha"
+  [[ "$failed_sha" != "$previous_sha" ]]
+  rm -rf -- "$release_dir/$failed_sha"
   rm -- "$pending"
 }
 
@@ -116,14 +118,19 @@ printf '%s %s\n' "$previous_sha" "$sha" > "$work/pending"
 mv -T "$work/pending" "$pending"
 switch_release "$release"
 if pm2 restart "$process" 9>&- >/dev/null && check_app "$sha"; then
+  touch "$release/.deployed"
   rm -- "$pending"
   printf '%s deployed %s\n' "$(date -u +%FT%TZ)" "$sha"
-  # Keep the five newest releases as well as the current and previous release.
+
+  # The running release takes one slot. Unverified candidates never count as rollback releases.
   while IFS= read -r old; do
-    [[ "$old" =~ ^[0-9a-f]{40}$ && "$old" != "$sha" && "$old" != "$previous_sha" ]] || continue
+    [[ "$old" =~ ^[0-9a-f]{40}$ && "$old" != "$sha" ]] || continue
     rm -rf -- "$release_dir/$old"
-  done < <(find "$release_dir" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' |
-    sort -nr | awk '$2 ~ /^[0-9a-f]+$/ && length($2) == 40 {print $2}' | tail -n +6)
+  done < <(find "$release_dir" -mindepth 2 -maxdepth 2 -type f -name .deployed -printf '%T@ %h\n' |
+    sort -nr | while read -r timestamp directory; do
+      old=${directory##*/}
+      [[ "$old" =~ ^[0-9a-f]{40}$ && "$old" != "$sha" ]] && printf '%s\n' "$old"
+    done | tail -n +3)
   exit 0
 fi
 
