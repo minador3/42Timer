@@ -69,6 +69,9 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     needs: build
+    concurrency:
+      group: zone-release-main-publish
+      queue: max
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -82,18 +85,23 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: zone-${{ github.sha }}
         run: |
-          if gh release view "$TAG" --json isImmutable --jq '.isImmutable' 2>/dev/null | grep -qx true; then
-            exit 0
+          if ! gh release view "$TAG" --json isImmutable --jq '.isImmutable' 2>/dev/null | grep -qx true; then
+            if gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx true; then
+              gh release upload "$TAG" 42timer.tar.gz 42timer.tar.gz.sha256 --clobber
+            else
+              gh release create "$TAG" 42timer.tar.gz 42timer.tar.gz.sha256 \
+                --draft --target "$GITHUB_SHA" --title "$TAG" --notes "Zone deployment build" --latest=false
+            fi
+            gh release edit "$TAG" --draft=false --latest=false
+            if ! gh release view "$TAG" --json isImmutable --jq '.isImmutable' | grep -qx true; then
+              gh release edit "$TAG" --draft
+              echo "Enable immutable releases in the repository settings, then rerun publication." >&2
+              exit 1
+            fi
           fi
-          if gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx true; then
-            gh release upload "$TAG" 42timer.tar.gz 42timer.tar.gz.sha256 --clobber
-          else
-            gh release create "$TAG" 42timer.tar.gz 42timer.tar.gz.sha256 \
-              --draft --target "$GITHUB_SHA" --title "$TAG" --notes "Zone deployment build" --latest=false
-          fi
-          gh release edit "$TAG" --draft=false --latest=false
-          if ! gh release view "$TAG" --json isImmutable --jq '.isImmutable' | grep -qx true; then
-            gh release edit "$TAG" --draft
-            echo "Enable immutable releases in the repository settings, then rerun publication." >&2
-            exit 1
+
+          # Only the live main HEAD can change Latest, even on workflow reruns.
+          main_sha=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$main_sha" == "$GITHUB_SHA" ]]; then
+            gh release edit "$TAG" --latest
           fi
