@@ -35,8 +35,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
     return NextResponse.json(result.data, { status: result.status });
-  } catch (error) {
-    console.error('[42 Aura] manual session creation failed:', error);
+  } catch {
+    console.error('[42 Aura] manual session creation failed:');
     return NextResponse.json(
       { error: 'Failed to save manual session.' },
       { status: 500 }

@@ -16,8 +16,8 @@ export async function POST() {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
     return NextResponse.json(result.data, { status: result.status });
-  } catch (error) {
-    console.error('[42 Aura] undo failed:', error);
+  } catch {
+    console.error('[42 Aura] undo failed:');
     return NextResponse.json({ error: 'Failed to undo clock-out.' }, { status: 500 });
   }
 }

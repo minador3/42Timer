@@ -3,8 +3,8 @@ import { clearSessionCookie } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(request: Request) {
+export async function POST() {
   const response = NextResponse.json({ ok: true });
-  clearSessionCookie(response, request);
+  clearSessionCookie(response);
   return response;
 }

@@ -5,7 +5,7 @@ import {
   OAUTH_STATE_COOKIE_NAME,
   setSessionCookie,
 } from '@/lib/auth/session';
-import { runTransaction } from '@/lib/db/queries';
+import { ensureUserSettings, runTransaction } from '@/lib/db/queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,7 +50,7 @@ export async function GET(request: Request) {
     return NextResponse.redirect(`${origin}/?auth_error=${encodeURIComponent(oauthError)}`);
   }
 
-  const storedState = cookies().get(OAUTH_STATE_COOKIE_NAME)?.value;
+  const storedState = (await cookies()).get(OAUTH_STATE_COOKIE_NAME)?.value;
   if (!code || !state || !storedState || state !== storedState) {
     return NextResponse.redirect(`${origin}/?auth_error=invalid_oauth_state`);
   }
@@ -79,8 +79,7 @@ export async function GET(request: Request) {
     });
 
     if (!tokenRes.ok) {
-      const text = await tokenRes.text();
-      console.error('[42 Aura OAuth] Token exchange failed:', tokenRes.status, text);
+      console.error('[42 Aura OAuth] Token exchange failed:', tokenRes.status);
       return NextResponse.redirect(`${origin}/?auth_error=token_exchange_failed`);
     }
 
@@ -127,9 +126,8 @@ export async function GET(request: Request) {
       if (intraCampus) {
         const campusRes = await client.query<{ id: number }>(
           `INSERT INTO campuses (intra_campus_id, name, timezone, latitude, longitude, default_radius_m, default_wifi_ssid)
-           VALUES ($1, $2, $3, 24.4539, 54.3773, 120, $4)
-           ON CONFLICT (intra_campus_id) DO UPDATE
-             SET name = EXCLUDED.name
+           VALUES (?, ?, ?, 24.4539, 54.3773, 120, ?)
+           ON DUPLICATE KEY UPDATE name = VALUES(name)
            RETURNING id`,
           [
             intraCampus.id,
@@ -146,27 +144,23 @@ export async function GET(request: Request) {
         campusRowId = fallbackCampus.rows[0]?.id ?? null;
       }
 
-      const userUpsert = await client.query<{ id: string; login: string; intra_id: number }>(
+      await client.query(
         `INSERT INTO users (intra_id, login, email, display_name, avatar_url, campus_id, last_login_at)
-         VALUES ($1, $2, $3, $4, $5, $6, NOW())
-         ON CONFLICT (intra_id) DO UPDATE
-           SET login = EXCLUDED.login,
-               email = EXCLUDED.email,
-               display_name = EXCLUDED.display_name,
-               avatar_url = COALESCE(EXCLUDED.avatar_url, users.avatar_url),
-               campus_id = COALESCE(EXCLUDED.campus_id, users.campus_id),
-               last_login_at = NOW()
-         RETURNING id, login, intra_id`,
+         VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))
+         ON DUPLICATE KEY UPDATE id = id`,
         [me.id, me.login, me.email ?? null, displayName, avatarUrl, campusRowId]
       );
-
-      const user = userUpsert.rows[0];
       await client.query(
-        `INSERT INTO user_settings (user_id)
-         VALUES ($1)
-         ON CONFLICT (user_id) DO NOTHING`,
-        [user.id]
+        `UPDATE users SET login = ?, email = ?, display_name = ?,
+         avatar_url = COALESCE(?, avatar_url), campus_id = COALESCE(?, campus_id),
+         last_login_at = UTC_TIMESTAMP(3) WHERE intra_id = ?`,
+        [me.login, me.email ?? null, displayName, avatarUrl, campusRowId, me.id]
       );
+      const { rows: [user] } = await client.query<{ id: string; login: string; intra_id: number }>(
+        'SELECT id, login, intra_id FROM users WHERE intra_id = ?', [me.id]
+      );
+      if (!user) throw new Error('Intra account could not be saved.');
+      await ensureUserSettings(user.id, client);
 
       return user;
     });
@@ -179,13 +173,12 @@ export async function GET(request: Request) {
         sub: userRecord.id,
         login: userRecord.login,
         intraId: Number(userRecord.intra_id),
-      },
-      request
+      }
     );
 
     return response;
-  } catch (error) {
-    console.error('[42 Aura OAuth] Callback error:', error);
+  } catch {
+    console.error('[42 Aura OAuth] Callback error:');
     return NextResponse.redirect(`${origin}/?auth_error=callback_exception`);
   }
 }

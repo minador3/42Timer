@@ -1,96 +1,66 @@
-import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import { createPool, type Pool, type PoolConnection, type RowDataPacket, type ResultSetHeader, type ExecuteValues } from 'mysql2/promise';
 
-declare global {
-  // eslint-disable-next-line no-var
-  var __auraPgPool: Pool | undefined;
-}
-
-function shouldUseSsl(connectionString: string): boolean | { rejectUnauthorized: false } {
-  const override = process.env.DATABASE_SSL?.toLowerCase();
-  if (override === 'false' || override === '0') {
-    return false;
-  }
-  if (override === 'true' || override === '1') {
-    return { rejectUnauthorized: false };
-  }
-
-  try {
-    const url = new URL(connectionString);
-    const sslMode = url.searchParams.get('sslmode')?.toLowerCase();
-    if (sslMode === 'disable') return false;
-    if (sslMode === 'require' || sslMode === 'verify-ca' || sslMode === 'verify-full') {
-      return { rejectUnauthorized: false };
-    }
-
-    const host = url.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host.endsWith('.railway.internal')
-    ) {
-      return false;
-    }
-
-    if (process.env.NODE_ENV === 'production') {
-      return { rejectUnauthorized: false };
-    }
-  } catch {
-    if (process.env.NODE_ENV === 'production') {
-      return { rejectUnauthorized: false };
-    }
-  }
-
-  return false;
-}
+let pool: Pool | undefined;
 
 export function getPool(): Pool {
-  if (global.__auraPgPool) {
-    return global.__auraPgPool;
-  }
-
+  if (pool) return pool;
   const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) {
-    throw new Error('DATABASE_URL environment variable is not set.');
+  if (!connectionString) throw new Error('DATABASE_URL is required.');
+  const url = new URL(connectionString);
+  if (url.protocol !== 'mysql:' || url.pathname.length < 2) {
+    throw new Error('DATABASE_URL must be a mysql:// URL with a database name.');
   }
-
-  const pool = new Pool({
-    connectionString,
-    ssl: shouldUseSsl(connectionString),
-    max: 12,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+  pool = createPool({
+    host: url.hostname.replace(/^\[|\]$/g, ''),
+    port: Number(url.port || 3306),
+    user: decodeURIComponent(url.username),
+    password: decodeURIComponent(url.password),
+    database: decodeURIComponent(url.pathname.slice(1)),
+    timezone: 'Z',
+    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: true, verifyIdentity: true } : undefined,
+    connectionLimit: 12,
+    connectTimeout: 5000,
+    charset: 'utf8mb4',
   });
-
-  pool.on('error', (err) => {
-    console.error('[42 Aura DB] Unexpected idle client error:', err);
-  });
-
-  global.__auraPgPool = pool;
   return pool;
 }
 
-export async function rawQuery<T extends QueryResultRow = QueryResultRow>(
-  text: string,
-  params?: unknown[]
-): Promise<QueryResult<T>> {
-  const pool = getPool();
-  return pool.query<T>(text, params);
+export type QueryResult<T> = { rows: T[]; affectedRows: number };
+export interface PoolClient {
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>>;
 }
 
-export async function withTransaction<T>(
-  fn: (client: PoolClient) => Promise<T>
-): Promise<T> {
-  const pool = getPool();
-  const client = await pool.connect();
+export function clientFor(connection: Pool | PoolConnection): PoolClient {
+  return {
+    async query<T>(sql: string, params: unknown[] = []) {
+      const [result] = await connection.execute<RowDataPacket[] | ResultSetHeader>(sql, params as ExecuteValues[]);
+      return Array.isArray(result)
+        ? { rows: result as T[], affectedRows: 0 }
+        : { rows: [], affectedRows: result.affectedRows };
+    },
+  };
+}
+
+export async function rawQuery<T = Record<string, unknown>>(sql: string, params?: unknown[]) {
+  return clientFor(getPool()).query<T>(sql, params);
+}
+
+export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const connection = await getPool().getConnection();
   try {
-    await client.query('BEGIN');
-    const result = await fn(client);
-    await client.query('COMMIT');
+    await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    await connection.beginTransaction();
+    const result = await fn(clientFor(connection));
+    await connection.commit();
     return result;
   } catch (error) {
-    await client.query('ROLLBACK');
+    try {
+      await connection.rollback();
+    } catch {
+      connection.destroy();
+    }
     throw error;
   } finally {
-    client.release();
+    connection.release();
   }
 }

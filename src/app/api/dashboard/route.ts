@@ -26,8 +26,8 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'User not found.' }, { status: 404 });
     }
     return NextResponse.json(data);
-  } catch (error) {
-    console.error('[42 Aura Dashboard] GET failed:', error);
+  } catch {
+    console.error('[42 Aura Dashboard] GET failed:');
     return NextResponse.json(
       { error: 'Failed to load dashboard data.' },
       { status: 500 }
