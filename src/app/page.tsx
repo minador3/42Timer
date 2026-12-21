@@ -11,13 +11,11 @@ export default async function HomePage({
   searchParams: Promise<{ auth_error?: string }>;
 }) {
   const searchParams = await params;
-  const devDemoEnabled = process.env.NODE_ENV !== 'production' && process.env.DEV_DEMO_LOGIN === 'true';
   const auth = await getAuthenticatedSession();
 
   if (!auth) {
     return (
       <LoginScreen
-        devDemoEnabled={devDemoEnabled}
         authError={searchParams?.auth_error ?? null}
       />
     );
@@ -33,7 +31,6 @@ export default async function HomePage({
   if (!initialData) {
     return (
       <LoginScreen
-        devDemoEnabled={devDemoEnabled}
         authError={searchParams?.auth_error ?? null}
       />
     );

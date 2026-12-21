@@ -24,7 +24,7 @@ Use `~/apps/42timer` as the final production root with `releases/`, `shared/` an
 - `FORTYTWO_CLIENT_ID` and `FORTYTWO_CLIENT_SECRET` from the 42 OAuth application.
 - `FORTYTWO_REDIRECT_URI=https://42timer.pagik.eu/api/auth/42/callback` and `NEXT_PUBLIC_APP_URL=https://42timer.pagik.eu`.
 - `SESSION_SECRET` generated on the server with `openssl rand -hex 32`.
-- `DEV_DEMO_LOGIN=false`, `NODE_ENV=production`, `PORT=4242`, and `HOSTNAME` set to the account's Zone loopback address from `vs-loopback-ip -4`.
+- `NODE_ENV=production`, `PORT=4242`, and `HOSTNAME` set to the account's Zone loopback address from `vs-loopback-ip -4`.
 
 In the [42 Intra OAuth application portal](https://profile.intra.42.fr/oauth/applications), open the application corresponding to the production client ID and register the exact callback above. If there is only one redirect slot, update it during cutover. For isolated OAuth staging, use separate OAuth credentials and a redirect that resolves only on the test machine.
 

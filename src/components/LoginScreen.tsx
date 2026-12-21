@@ -1,10 +1,8 @@
 'use client';
 
-import { useState } from 'react';
-import { ArrowRight, Sparkles } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 
 interface LoginScreenProps {
-  devDemoEnabled: boolean;
   authError?: string | null;
 }
 
@@ -20,29 +18,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   callback_exception: 'Unexpected error completing 42 Intra sign-in.',
 };
 
-export function LoginScreen({ devDemoEnabled, authError }: LoginScreenProps) {
-  const [demoLoading, setDemoLoading] = useState(false);
-  const [demoError, setDemoError] = useState<string | null>(null);
-
-  async function handleDemoLogin() {
-    setDemoLoading(true);
-    setDemoError(null);
-    try {
-      const res = await fetch('/api/auth/demo', { method: 'POST' });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error || 'Demo sign-in failed.');
-      }
-      window.location.href = '/';
-    } catch (err) {
-      setDemoError(err instanceof Error ? err.message : 'Demo sign-in failed.');
-      setDemoLoading(false);
-    }
-  }
-
-  const resolvedError =
-    demoError ||
-    (authError ? ERROR_MESSAGES[authError] || `Sign-in notice: ${authError}` : null);
+export function LoginScreen({ authError }: LoginScreenProps) {
+  const resolvedError = authError
+    ? ERROR_MESSAGES[authError] || `Sign-in notice: ${authError}`
+    : null;
 
   return (
     <div className="relative flex min-h-[88vh] flex-col items-center justify-center py-8">
@@ -119,20 +98,6 @@ export function LoginScreen({ devDemoEnabled, authError }: LoginScreenProps) {
             <span>Sign in with 42 Intra</span>
             <ArrowRight className="h-4 w-4" />
           </a>
-
-          {devDemoEnabled && (
-            <button
-              type="button"
-              onClick={handleDemoLogin}
-              disabled={demoLoading}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#18181B]/12 bg-white/60 px-5 py-3 text-sm font-medium text-[#18181B] transition hover:bg-white/85 disabled:opacity-60"
-            >
-              <Sparkles className="h-4 w-4 text-[#34D399]" />
-              <span>
-                {demoLoading ? 'Preparing Demo Space...' : 'Continue in Demo Mode'}
-              </span>
-            </button>
-          )}
         </div>
       </div>
     </div>

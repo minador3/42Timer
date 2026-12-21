@@ -13,7 +13,7 @@ npm run db:migrate
 npm run dev
 ```
 
-Set the local MariaDB connection string in `.env.local` before migrating. Open `http://localhost:3000`. Set `DEV_DEMO_LOGIN=true` to use the demo during development. For real sign-in, configure your local OAuth app with `http://localhost:3000/api/auth/42/callback`.
+Set the local MariaDB connection string in `.env.local` before migrating. Open `http://localhost:3000`. For sign-in, configure your local OAuth app with `http://localhost:3000/api/auth/42/callback`.
 
 - UI and PWA behavior live in `src/components`, `src/app` and `public`.
 - API routes live in `src/app/api`, with session and calendar logic in `src/lib/db`.

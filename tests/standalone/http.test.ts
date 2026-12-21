@@ -23,7 +23,6 @@ test('packaged application serves the PWA and protects authenticated routes', as
       RELEASE_SHA: 'standalone-test',
       SESSION_SECRET: sessionSecret,
       FORTYTWO_CLIENT_ID: 'test-oauth-id',
-      DEV_DEMO_LOGIN: 'true',
     },
     stdio: 'inherit',
   });
@@ -44,7 +43,7 @@ test('packaged application serves the PWA and protects authenticated routes', as
     assert.match(sw.headers.get('cache-control') ?? '', /no-store/);
 
     const demo = await fetch(`${base}/api/auth/demo`, { method: 'POST', headers: { Origin: publicOrigin } });
-    assert.equal(demo.status, 403);
+    assert.equal(demo.status, 404);
     const login = await fetch(`${base}/api/auth/42/login`, { redirect: 'manual' });
     assert.equal(login.status, 307);
     assert.match(login.headers.get('set-cookie') ?? '', /Secure; HttpOnly; SameSite=lax/i);
