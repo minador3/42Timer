@@ -50,7 +50,7 @@ export default function RootLayout({
     <html lang="en" className={`${inter.variable} ${spaceMono.variable}`}>
       <body className="min-h-screen bg-[#F5F0E6] font-sans text-[#18181B] selection:bg-[#34D399]/25">
         <ServiceWorkerRegister />
-        <main className="mx-auto min-h-screen w-full max-w-[460px] px-4 pb-12 pt-4 sm:px-5 sm:pt-6">
+        <main className="mx-auto min-h-screen w-full max-w-[460px] px-4 pb-12 pt-4 sm:px-5 sm:pt-6 lg:max-w-[1120px] lg:px-8 lg:pb-16 lg:pt-8">
           {children}
         </main>
       </body>

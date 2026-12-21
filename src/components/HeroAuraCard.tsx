@@ -109,7 +109,7 @@ export function HeroAuraCard({
   const totalDots = 60;
 
   return (
-    <section className="relative mb-5">
+    <section className="relative mb-5 lg:sticky lg:top-8 lg:col-span-5 lg:col-start-1 lg:row-start-2">
       {/* Dynamic Diffused Aura Orbs behind Hero Card */}
       <div
         aria-hidden="true"
@@ -129,7 +129,7 @@ export function HeroAuraCard({
         />
       </div>
 
-      <div className="glass-card relative z-10 px-6 pb-6 pt-5">
+      <div className="glass-card relative z-10 px-6 pb-6 pt-5 lg:px-7 lg:pb-7">
         {/* Top Status Row */}
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-2 rounded-full border border-white/70 bg-white/55 px-3 py-1">
@@ -150,7 +150,7 @@ export function HeroAuraCard({
         </div>
 
         {/* Radial Dot-Matrix Dial + Timer */}
-        <div className="relative mx-auto my-4 flex h-[228px] w-[228px] items-center justify-center">
+        <div className="relative mx-auto my-4 flex h-[228px] w-[228px] items-center justify-center lg:h-[272px] lg:w-[272px]">
           <svg
             viewBox="0 0 240 240"
             className="pointer-events-none absolute inset-0 h-full w-full"
@@ -208,7 +208,7 @@ export function HeroAuraCard({
             <div className="tabular-nums text-[40px] font-light leading-none tracking-tight text-[#18181B]">
               {formatDurationHMS(elapsedSeconds)}
             </div>
-            <span className="micro-label mt-2.5 max-w-[165px] text-[9px] leading-relaxed text-[#6E6A63]">
+            <span className="micro-label mt-2.5 max-w-[165px] text-[9px] leading-relaxed text-[#6E6A63] lg:max-w-none lg:whitespace-nowrap">
               {subline}
             </span>
           </div>
@@ -220,7 +220,7 @@ export function HeroAuraCard({
             type="button"
             onClick={onClockIn}
             disabled={busyAction !== null}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#18181B] px-5 py-3.5 text-sm font-medium text-[#F5F0E6] shadow-sm transition hover:bg-[#27272A] active:scale-[0.99] disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#18181B] px-5 py-3.5 text-sm font-medium text-[#F5F0E6] shadow-sm transition hover:bg-[#27272A] active:scale-[0.99] disabled:opacity-60 lg:mx-auto lg:max-w-[320px]"
           >
             <LogIn className="h-4 w-4 text-[#34D399]" />
             <span>{busyAction === 'clock_in' ? 'Clocking In...' : 'Clock In'}</span>
@@ -228,7 +228,7 @@ export function HeroAuraCard({
         )}
 
         {currentState === 'clocked_in' && (
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 lg:mx-auto lg:max-w-[320px]">
             <button
               type="button"
               onClick={onBreak}
@@ -251,7 +251,7 @@ export function HeroAuraCard({
         )}
 
         {currentState === 'on_break' && (
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 lg:mx-auto lg:max-w-[320px]">
             <button
               type="button"
               onClick={onClockIn}

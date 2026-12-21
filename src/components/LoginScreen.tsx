@@ -67,7 +67,7 @@ export function LoginScreen({ devDemoEnabled, authError }: LoginScreenProps) {
         />
       </div>
 
-      <div className="glass-card relative z-10 w-full p-7 text-center sm:p-9">
+      <div className="glass-card relative z-10 w-full p-7 text-center sm:p-9 lg:max-w-[460px]">
         {/* Radial Dot Emblem */}
         <div className="mx-auto mb-6 flex h-24 w-24 items-center justify-center">
           <svg viewBox="0 0 100 100" className="h-full w-full">

@@ -19,14 +19,6 @@ interface DayDetailSheetProps {
   onMutate: () => Promise<void>;
 }
 
-function formatTriggerBadge(trigger: string | null): string {
-  if (!trigger) return 'Manual';
-  if (trigger === 'wifi_shortcut') return 'Wi-Fi';
-  if (trigger === 'geofence') return 'Geofence';
-  if (trigger === 'break') return 'Break';
-  return 'Manual';
-}
-
 export function DayDetailSheet({
   date,
   summary,
@@ -211,10 +203,8 @@ export function DayDetailSheet({
                             ({formatHoursMinutes(item.duration_seconds)})
                           </span>
                         </div>
+                        {(item.status === 'on_break' || item.is_edited || item.is_active) && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          <span className="micro-label rounded-full bg-[#18181B]/6 px-2 py-0.5 text-[9px] text-[#18181B]">
-                            {formatTriggerBadge(item.trigger_in)}
-                          </span>
                           {item.status === 'on_break' && (
                             <span className="micro-label rounded-full bg-[#FF6B2C]/15 px-2 py-0.5 text-[9px] text-[#FF6B2C]">
                               Break
@@ -231,6 +221,7 @@ export function DayDetailSheet({
                             </span>
                           )}
                         </div>
+                        )}
                         {item.note && (
                           <p className="mt-1.5 text-xs text-[#6E6A63]">
                             {item.note}
@@ -270,7 +261,7 @@ export function DayDetailSheet({
               className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#18181B] px-4 py-3 text-sm font-medium text-[#F5F0E6] transition hover:bg-[#27272A]"
             >
               <Plus className="h-4 w-4" />
-              <span>Add Manual Session</span>
+              <span>Add Session</span>
             </button>
           </div>
         ) : (

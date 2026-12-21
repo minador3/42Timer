@@ -65,7 +65,7 @@ export function AuraCalendar({
   const cells = getCalendarCells(month);
 
   return (
-    <section className="glass-card p-5 sm:p-6">
+    <section className="glass-card p-5 sm:p-6 lg:col-span-7 lg:col-start-6 lg:row-span-2 lg:row-start-2">
       {/* Month Switcher */}
       <div className="mb-4 flex items-center justify-between gap-2">
         <div>
@@ -112,7 +112,7 @@ export function AuraCalendar({
       <div className="grid grid-cols-7 gap-1.5">
         {cells.map((cell, idx) => {
           if (!cell.date || cell.dayNumber === null) {
-            return <div key={`empty-${idx}`} className="aspect-square" />;
+            return <div key={`empty-${idx}`} className="aspect-square lg:aspect-auto lg:h-[72px]" />;
           }
 
           const summary = days[cell.date];
@@ -127,7 +127,7 @@ export function AuraCalendar({
               key={cell.date}
               type="button"
               onClick={() => onSelectDay(cell.date!)}
-              className={`group relative flex aspect-square flex-col items-center justify-center rounded-2xl border transition hover:scale-[1.03] active:scale-[0.97] ${
+              className={`group relative flex aspect-square flex-col items-center justify-center rounded-2xl border transition hover:scale-[1.03] active:scale-[0.97] lg:aspect-auto lg:h-[72px] ${
                 isToday
                   ? 'border-[#18181B]/45 ring-1 ring-[#18181B]/20'
                   : 'border-white/60'
@@ -165,7 +165,10 @@ export function AuraCalendar({
 
       {/* Legend */}
       <div className="mt-4 flex items-center justify-between border-t border-[#18181B]/8 pt-3 text-[10px] text-[#6E6A63]">
-        <span>Tap any day to inspect or edit</span>
+        <span>
+          <span className="lg:hidden">Tap any day to inspect or edit</span>
+          <span className="hidden lg:inline">Click any day to inspect or edit</span>
+        </span>
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-full bg-[#8E96F0]" />

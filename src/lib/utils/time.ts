@@ -14,7 +14,7 @@ export function formatHoursMinutes(totalSeconds: number): string {
   const safe = Math.max(0, Math.round(totalSeconds));
   const hours = Math.floor(safe / 3600);
   const minutes = Math.floor((safe % 3600) / 60);
-  return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+  return `${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m`;
 }
 
 export function formatHoursDecimal(totalSeconds: number, decimals = 1): string {

@@ -191,7 +191,7 @@ export function AuraDashboard({ initialData }: AuraDashboardProps) {
   }
 
   return (
-    <div className="relative">
+    <div className="relative lg:grid lg:grid-cols-12 lg:items-start lg:gap-6">
       <TopHeader
         user={data.user}
         campus={data.campus}

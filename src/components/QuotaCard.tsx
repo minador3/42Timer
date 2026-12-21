@@ -78,7 +78,7 @@ export function QuotaCard({
       : `${deltaHours > 0 ? '+' : ''}${deltaHours.toFixed(1)}h reception sync`;
 
   return (
-    <section className="glass-card mb-5 p-6">
+    <section className="glass-card mb-5 p-6 lg:mb-0 lg:col-span-5 lg:col-start-1 lg:row-start-3">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="micro-label text-[10px] font-bold text-[#6E6A63]">

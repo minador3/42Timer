@@ -1,15 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import {
-  Cloud,
-  CloudRain,
-  CloudSun,
-  LogOut,
-  Navigation,
-  SlidersHorizontal,
-  Sun,
-} from 'lucide-react';
+import { LogOut, SlidersHorizontal } from 'lucide-react';
 import type { Campus, User } from '@/types';
 import { formatHeaderDate } from '@/lib/utils/time';
 
@@ -20,73 +11,17 @@ interface TopHeaderProps {
   onLogout: () => void;
 }
 
-interface WeatherState {
-  tempC: number;
-  code: number;
-  source: 'campus' | 'gps';
-}
-
-function WeatherIcon({ code }: { code: number }) {
-  if (code === 0) return <Sun className="h-3.5 w-3.5 text-[#FFCC33]" />;
-  if (code <= 3) return <CloudSun className="h-3.5 w-3.5 text-[#6E6A63]" />;
-  if (code >= 51) return <CloudRain className="h-3.5 w-3.5 text-[#3A9BDC]" />;
-  return <Cloud className="h-3.5 w-3.5 text-[#6E6A63]" />;
-}
-
 export function TopHeader({
   user,
   campus,
   onOpenSettings,
   onLogout,
 }: TopHeaderProps) {
-  const [weather, setWeather] = useState<WeatherState | null>(null);
-  const [locatingGps, setLocatingGps] = useState(false);
-
-  async function fetchWeather(lat: number, lon: number, source: 'campus' | 'gps') {
-    try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code`;
-      const res = await fetch(url);
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        current?: { temperature_2m?: number; weather_code?: number };
-      };
-      if (typeof data.current?.temperature_2m === 'number') {
-        setWeather({
-          tempC: Math.round(data.current.temperature_2m),
-          code: Number(data.current.weather_code ?? 0),
-          source,
-        });
-      }
-    } catch {
-      // Weather is non-critical; fail silently offline
-    }
-  }
-
-  useEffect(() => {
-    fetchWeather(campus.latitude, campus.longitude, 'campus');
-  }, [campus.latitude, campus.longitude]);
-
-  function handleGpsFallback() {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
-    setLocatingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        fetchWeather(pos.coords.latitude, pos.coords.longitude, 'gps').finally(() =>
-          setLocatingGps(false)
-        );
-      },
-      () => {
-        setLocatingGps(false);
-      },
-      { timeout: 6000 }
-    );
-  }
-
   const todayFormatted = formatHeaderDate(campus.timezone || 'Asia/Dubai');
   const initials = (user.display_name || user.login).slice(0, 2).toUpperCase();
 
   return (
-    <header className="mb-4 flex items-center justify-between gap-2">
+    <header className="mb-4 flex items-center justify-between gap-2 lg:col-span-12 lg:row-start-1">
       <div className="min-w-0">
         <p className="micro-label text-[10px] font-bold text-[#6E6A63]">
           {todayFormatted}
@@ -118,31 +53,6 @@ export function TopHeader({
               <LogOut className="h-3 w-3" />
             </button>
           </div>
-
-          {weather && (
-            <button
-              type="button"
-              onClick={handleGpsFallback}
-              title={
-                weather.source === 'gps'
-                  ? 'Weather from device GPS (tap to refresh)'
-                  : `${campus.name} weather (tap to use device GPS)`
-              }
-              className="glass-pill flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-[#18181B] transition hover:bg-white/80"
-            >
-              <WeatherIcon code={weather.code} />
-              <span className="tabular-nums font-medium">{weather.tempC}°C</span>
-              <Navigation
-                className={`h-2.5 w-2.5 ${
-                  locatingGps
-                    ? 'animate-pulse text-[#3A9BDC]'
-                    : weather.source === 'gps'
-                      ? 'text-[#34D399]'
-                      : 'text-[#6E6A63]/60'
-                }`}
-              />
-            </button>
-          )}
         </div>
       </div>
 
